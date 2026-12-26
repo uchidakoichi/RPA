@@ -5978,8 +5978,9 @@ function Split-FujiPathList {
 
 # The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
 # another file. A placeholder alone may be a full path or a list of them (what FILE_OP leaves in a
-# variable), and one at the start may be the folder ("{{folder}}\a.pdf"). Any other value only names
-# a file: it does not climb out with ".." and is no drive, share or root.
+# variable), and one at the start may be the folder: "{{folder}}\a.pdf", or "{{$folder}}a.pdf" with a
+# variable that ends with "\" (not a CSV column: two columns could make up any path). Any other value
+# only names a file: it does not climb out with ".." and is no drive, share or root.
 function Get-FujiAttachment {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
     $paths = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -5997,12 +5998,14 @@ function Get-FujiAttachment {
             }
             $value = $value.Trim('"')
             $after = $entry.Substring($first.Length)
-            if ($value -ne '' -and ($after -match '^[\\/]' -or $value -match '[\\/]$')) { $folder = $value; $rest = $after }
+            if ($value -ne '' -and ($after -match '^[\\/]' -or ($first -match '^\{\{\s*\$' -and $value -match '[\\/]$'))) { $folder = $value; $rest = $after }
         }
         $path = (Expand-FujiRunText -Run $Run -Text $rest).Trim().Trim('"')
         if ($folder -eq '' -and $path -eq '') { continue }
         $written = $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
         $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
+        # "{{1}}\..": an empty value would make the ".." take away a folder of the step
+        if ($rest -match ('(?s)\}\}.*' + $climb)) { $bad = $true }
         if ($folder -eq '') {
             foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
             # "{{folder}}\a.pdf" without a folder: not the root of the drive
