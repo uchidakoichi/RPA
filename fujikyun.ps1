@@ -5249,9 +5249,37 @@ $script:FujiCommandClimb = New-Object -TypeName System.Text.RegularExpressions.R
 # The text before a quote that wraps a whole command (cmd /c "...", powershell -Command "..."): it quotes no argument
 $script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('^(?=.*\b(?:cmd|powershell|pwsh)\b)(?:.*\s)?(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
 # ... unless it quotes the program only: "C:\my tools\{{1}}.bat", "C:\tool.bat" {{1}} (but not "C:\tool.bat {{1}}")
-$script:FujiCommandProgram = '^(?:[^"\s]+"|(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\{\{|(?:[A-Za-z]:|\\|\{\{)(?![^"]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\.[A-Za-z0-9]{1,5}")'
-# PowerShell: within the texts it puts together to one path (Join-Path 'C:\RPA' '{{1}}'), after the first one
-$script:FujiCommandJoin = '(?:\bJoin-Path\s|::(?:Combine|Join)\s*\()[^;|)]*[^\s;|)(\x27"]'
+$script:FujiCommandProgram = '^(?:[^"\s()]+"|(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\{\{|(?:[A-Za-z]:|\\|\{\{)(?![^"]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\.[A-Za-z0-9]{1,5}")'
+# PowerShell code outside quotes, one character at a time: which call puts parts together to one path.
+# -Calls: a stack with one entry for each open "(": Kind ('' | path = Combine | join = Join-Path | text = [string]::Join),
+# Part = the first part is written already, Word = the word up to here
+function Update-FujiCommandCall {
+    param([System.Collections.Generic.List[hashtable]]$Calls, [string]$One)
+    $top = $Calls[$Calls.Count - 1]
+    if ($One -eq '(') {
+        $kind = ''
+        if ($top.Word -match '::(Combine|Join)$') { if ($Matches[1] -eq 'Combine') { $kind = 'path' } else { $kind = 'text' } }
+        $top.Word += '('
+        $Calls.Add(@{ Kind = $kind; Part = $false; Word = '' })
+    } elseif ($One -eq ')') {
+        if ($Calls.Count -gt 1) { $Calls.RemoveAt($Calls.Count - 1) }
+        $Calls[$Calls.Count - 1].Word += ')'
+    } elseif ($One -match '^[;|&{}\r\n]$') {
+        if ($top.Kind -eq 'join') { $top.Kind = '' }
+        $top.Part = $false
+        $top.Word = ''
+    } elseif ($One -eq ',') {
+        if ($top.Word -ne '') { $top.Part = $true }
+        $top.Word = ''
+    } elseif ($One -match '^\s$') {
+        if ($top.Word -match '(?:^|[^\w-])Join-Path$') { $top.Kind = 'join'; $top.Part = $false; $top.Word = '' }
+        elseif ($top.Kind -eq 'join' -and $top.Word -ne '') {
+            if ($top.Word -match '^-(?:C|A)') { $top.Part = $true } elseif ($top.Word -match '^-(?:P|L)') { $top.Part = $false } elseif ($top.Word -notmatch '^-') { $top.Part = $true }
+            $top.Word = ''
+        } elseif ($top.Kind -eq '' -and $top.Word -notmatch '::(?:Combine|Join)$') { $top.Word = '' }
+    } else { $top.Word += $One }
+}
+
 function Test-FujiCommandEscape {
     param([hashtable]$Run, [string]$Text, [string]$Value)
     $quotes = '"'
@@ -5264,12 +5292,16 @@ function Test-FujiCommandEscape {
     $argument = ''     # this argument up to here
     $written = ''      # the same as the step writes it, with x for a value
     $quote = ''        # the quote it is within
+    $calls = New-Object -TypeName 'System.Collections.Generic.List[hashtable]'
+    $calls.Add(@{ Kind = ''; Part = $false; Word = '' })
+    $code = ''         # the last character outside quotes, spaces aside
     $last = 0
     foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
         [void]$said.Append($Text.Substring($last, $m.Index - $last))
         for ($i = $last; $i -lt $m.Index; $i++) {
             $one = [string]$Text[$i]
             $power = $quotes.Length -gt 1
+            $parts = @($calls | Where-Object { $_.Kind -ne '' -and $_.Part }).Count -gt 0
             if ($power -and $one -eq '\' -and [string]$Text[$i + 1] -eq '"') { continue }     # \" is a quote
             if ($quote -ne '') {
                 if ($one -eq $quote) { $quote = '' } else { $argument += $one; $written += $one }
@@ -5278,24 +5310,33 @@ function Test-FujiCommandEscape {
                 else {
                     # .Open('{{1}}') of PowerShell: the quoted text is an argument of its own
                     # (not the rest of a path: Join-Path, 'C:\RPA\','{{1}}')
-                    if ($power -and $i -gt 0 -and '(,=;'.Contains([string]$Text[$i - 1]) -and $argument -notmatch '[\\/],$' -and $Text.Substring(0, $i) -notmatch ($script:FujiCommandJoin + '[^;|)]*$')) { $argument = ''; $written = '' }
+                    if ($power -and $i -gt 0 -and '(,=;'.Contains([string]$Text[$i - 1]) -and $argument -notmatch '[\\/],$' -and -not $parts) { $argument = ''; $written = '' }
                     $quote = $one
+                    $calls[$calls.Count - 1].Word += 'x'
                 }
-            } elseif ([char]::IsWhiteSpace($Text[$i])) {
-                if (-not $power -or -not ($Text.Substring(0, $i) -match ('\+\s*$|' + $script:FujiCommandJoin + '[^;|)]*$') -or $Text.Substring($i) -match '^\s*\+')) { $argument = ''; $written = '' }
+            } else {
+                if ($power) { Update-FujiCommandCall -Calls $calls -One $one }
+                if ([char]::IsWhiteSpace($Text[$i])) {
+                    if (-not $power -or -not ($parts -or $code -eq '+' -or $Text.Substring($i) -match '^\s*\+')) { $argument = ''; $written = '' }
+                } else { $argument += $one; $written += $one; $code = $one }
             }
-            else { $argument += $one; $written += $one }
         }
         $last = $m.Index + $m.Length
         $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
+        if ($quotes.Length -gt 1) {
+            $joins = @($calls | Where-Object { $_.Kind -ne '' -and $_.Part } | ForEach-Object { $_.Kind })
+            # a later part of a path (Join-Path 'C:\RPA' '{{1}}', 'C:\RPA\' + '{{1}}') does not climb; Combine drops the parts before a full path
+            if (($joins.Count -gt 0 -or $code -eq '+') -and $inserted -match '(?:^\s*|[\\/])\.\.(?:[\\/]|\s*$)') { return $true }
+            if ($joins -contains 'path' -and $inserted -match '^\s*(?:[\\/]|[A-Za-z]:)') { return $true }
+            if (($joins -contains 'path' -or $joins -contains 'join') -and $inserted -match '[*?]') { return $true }
+            if ($quote -eq '') { $calls[$calls.Count - 1].Word += 'x'; $code = 'x' }
+        }
         # an argument of its own; an option (/LOG: -o= out=); a web or mail address
         if ($argument -eq '' -or $written -match '^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|^[^\\]*(?:(?:https?|ftp)://|mailto:)') { [void]$said.Append($inserted) }
         else {
             [void]$said.Append('x')
-            # [IO.Path]::Combine drops the parts before a full path
-            if ($Text.Substring(0, $m.Index) -match '::Combine\s*\([^;|)]*[^\s;|)(\x27"][^;|)]*$' -and $inserted -match '^\s*(?:[\\/]|[A-Za-z]:)') { return $true }
             # a word without a "\" is a file name for a command that works on files, else it may be a sentence
-            if ($argument -match '\\|^[A-Za-z]:' -or ($written -notmatch '\s' -and $Text.Substring(0, $m.Index) -match '(?:^|[\s"&|(;])(?:(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace|rm|ri|cp|cpi|mv|mi|rni|sc|ac|clc|gc|cat)(?:\.exe)?|(?:Remove|Copy|Move|Rename|Clear|Set|Get)-Item|(?:Set|Add|Clear|Get)-Content|Out-File)\s')) {
+            if ($argument -match '\\|^[A-Za-z]:' -or ($written -notmatch '\s' -and $Text.Substring(0, $m.Index) -match '(?:^|[\s"&|(;])(?:(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace|rm|ri|cp|cpi|mv|mi|rni|sc|ac|clc|gc|cat)(?:\.exe)?|(?:Remove|Copy|Move|Rename|Clear|Set|Get)-Item|(?:Set|Add|Clear|Get)-Content|Out-File)[\s/,;=]')) {
                 # the root of the drive, or a server, where the step writes only "C:" or "\"
                 if ($argument -match '^(?:[A-Za-z]:|\\)$' -and $inserted -match '^\s*[\\/]') { return $true }
                 # (also 'C:\RPA\'+'{{1}}', where the ".." follows a quote)
@@ -7188,7 +7229,7 @@ function Test-FujiWindowCondition {
 #  a changed fujikyun.ps1 is handed out, so users can tell which one they have.
 # ---------------------------------------------------------------------------------------------
 
-$script:FujiAppVersion = '2026.12.27.2'
+$script:FujiAppVersion = '2026.12.27.3'
 
 # ===== src/Vision.ps1 =====
 # ---------------------------------------------------------------------------------------------

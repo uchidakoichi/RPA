@@ -6155,6 +6155,10 @@ footer { color: var(--muted); font-size: 13px; margin-top: 48px; padding-top: 12
 <p>使っている版は、タイトルバーの「（バージョン …）」か、<strong>［🩺 環境チェック］</strong> の「ふじキュンのバージョン」で確かめられます。数字はその版を出した日付（年.月.日）です。</p>
 <p>新しい版にするときは、<code>fujikyun.ps1</code> と <code>fujikyun_ja.json</code> などの JSON を、いっしょに置き換えてください。マクロ（<code>fujikyun_macros.json</code>）と予定・設定（<code>fujikyun_settings.json</code>）はそのまま使えます。</p>
 <hr>
+<h2 id="202612273">2026.12.27.3</h2>
+<p><strong>直したこと</strong></p>
+<ul><li>「アプリ起動」: PowerShell の <code>Join-Path</code> や <code>Combine</code> でフォルダとつなぐ値に <code>..</code> があり、書いてあるフォルダの外を指すときも、その行を実行しないようにしました（括弧が入れ子のときや <code>$env:TEMP</code> などのときに、見逃していました）。</li><li>「アプリ起動」: <code>cmd /c del/q 名前_{{1}}</code> のように、オプションを空白なしで付けたときも、値の <code>*</code> <code>?</code> と別のパスを止めます。</li></ul>
+<hr>
 <h2 id="202612272">2026.12.27.2</h2>
 <p><strong>直したこと（差し込んだ値で、書いてある場所や相手の外に広がらないように）</strong></p>
 <p>どれも、CSV や画面から差し込んだ値に思わぬ文字が入っていたときの動きです。当てはまるときは、その手順を実行せずに止まります。<code>{{ブック}}</code> のように差し込みだけを書いたときは、これまでどおり値をそのまま使います。</p>
