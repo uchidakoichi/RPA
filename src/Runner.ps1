@@ -1712,6 +1712,7 @@ function Split-FujiPathList {
 function Get-FujiStepPath {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
     $climb = '(?<=^|[\\/]|^[A-Za-z]:)\s*\.\.[. ]*(?=[\\/]|$)'
+    $slash = '[\\/](?![^{}]*\}\})'   # not one inside {{...}} (a CSV heading may hold one)
     $entry = ([string]$Text).Trim().Trim('"').Trim()
     $folder = ''
     $rest = $entry
@@ -1733,15 +1734,16 @@ function Get-FujiStepPath {
     $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
     $up = [regex]::Match($rest, ('(?s)^(.*)' + $climb))
     if ($up.Success) {
-        # "{{1}}\..": a value that names nothing would make the ".." take away a folder of the step
-        foreach ($m in $script:FujiPlaceholder.Matches($up.Groups[1].Value)) { if ((Expand-FujiRunText -Run $Run -Text $m.Value) -match '^[\s.\\/]*$') { $bad = $true } }
+        # "{{1}}\..": a part that names nothing would make the ".." take away a folder of the step
+        foreach ($part in [regex]::Split($up.Groups[1].Value, $slash)) { if ($part -match '\{\{' -and (Expand-FujiRunText -Run $Run -Text $part) -match '^[\s.\\/]*$') { $bad = $true } }
     }
     # a root the step does not write; "C:" alone is not yet the root of the drive
     foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}', '^[A-Za-z]:[\\/]')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
     # "\\{{1}}...": a value may be the name of the server, not a path of its own or a device ("\\?\", "\\.\")
-    if ($rest -match '^[\\/]{2}[^\\/]*') {
-        foreach ($m in $script:FujiPlaceholder.Matches($Matches[0])) { if ((Expand-FujiRunText -Run $Run -Text $m.Value) -match '[\\/]|^\s*[?.]?\s*$') { $bad = $true } }
-    }
+    $server = $null
+    if ($folder -eq '' -and $rest -match '^[\\/]{2}') { $server = [regex]::Split($rest.Substring(2), $slash)[0] }
+    elseif ($folder -match '^[\\/]{2}[^\\/]*$') { $server = $folder.Substring(2) + [regex]::Split($rest, $slash)[0] }
+    if ($server -match '\{\{' -and (Expand-FujiRunText -Run $Run -Text $server) -match '[\\/]|^\s*[?.]?\s*$') { $bad = $true }
     # "{{folder}}\a.pdf" without a folder: not the root of the drive
     if ($folder -eq '' -and $path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
     return @{ Path = $path; Unsafe = $bad }

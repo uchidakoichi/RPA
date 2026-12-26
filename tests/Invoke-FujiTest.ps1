@@ -1399,6 +1399,7 @@ Assert-Equal 'a@x.jp / ' $script:Fake.MailTo 'mail: sent to a heading with separ
 foreach ($t in @(@('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', 'a', 'C:\out\a.xlsx'), @('EXCEL_WRITE', '{{1}}', '"C:\b\a.xlsx"', 'C:\b\a.xlsx'), @('EXCEL_WRITE', '{{1}}\\a.xlsx', 'C:\b', 'C:\b\a.xlsx'),
         @('EXCEL_WRITE', '"C:\\out\\{{1}}.xlsx"', '2026\a', 'C:\out\2026\a.xlsx'), @('EXCEL_READ', 'C:\\out\\{{1}}.xlsx', '..\b\a', 'C:\out\..\b\a.xlsx'),
         @('EXCEL_WRITE', '{{1}}\\a.xlsx', ' "C:\b" ', 'C:\b\a.xlsx'),
+        @('EXCEL_WRITE', '\\\\filesv{{1}}\\s\\a{{2}}.xlsx', @('', 'x'), '\\filesv\s\ax.xlsx'), @('EXCEL_WRITE', 'C:\\out\\r{{1}}\\..\\b{{2}}.xlsx', @('', 'x'), 'C:\out\r\..\bx.xlsx'), @('EXCEL_WRITE', 'C:\\out\\{{1}}\\..\\b{{2}}.xlsx', @('', 'x'), ''),
         @('EXCEL_WRITE', '\\\\{{1}}\\s\\a.xlsx', 'srv', '\\srv\s\a.xlsx'), @('EXCEL_WRITE', '\\\\srv\\{{1}}.xlsx', 's\a', '\\srv\s\a.xlsx'), @('EXCEL_WRITE', '\\\\{{1}}.xlsx', '?\C:\master\ledger', ''),
         @('EXCEL_WRITE', '\\\\{{1}}.xlsx', 'localhost\C$\master\ledger', ''), @('EXCEL_WRITE', '\\\\{{1}}\\C:\\a.xlsx', '?', ''), @('EXCEL_WRITE', 'C:{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', 'C:{{1}}.xlsx', 'a', 'C:a.xlsx'),
         @('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', 'C:\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', '\\server\master\ledger', ''),
@@ -1415,6 +1416,14 @@ foreach ($v in @('\"C:\\out\\report\"', '\"C:\\out\\report\" \r\n', 'C:\\out\\re
     $script:Fake.Files = @('C:\out\report_1.pdf')
     Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('mail: a variable in quotes or with a line end: ' + $v)
     Assert-Equal 'C:\out\report_1.pdf' $script:Fake.Attached ('mail: attached by a variable in quotes or with a line end: ' + $v)
+}
+foreach ($t in @(@('srv', '\\srv\s\a.xlsx'), @('?\C:\master', ''), @('?', ''))) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', '{"path":"\\\\{{a/b}}\\s\\a.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@($t[0])) -Header @('a/b')
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[1] $script:Fake.ExcelPath ('excel: a server named by a heading with a slash <- ' + $t[0])
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"\\\\","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}\\s\\a.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@($t[0]))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[1] $script:Fake.ExcelPath ('excel: a server after a variable that holds the slashes <- ' + $t[0])
 }
 $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\data\\report ","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@('2026'))
 Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a variable that ends with a space'
