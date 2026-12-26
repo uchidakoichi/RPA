@@ -5247,17 +5247,18 @@ function Invoke-FujiWatchRule {
 # -Value: the text with the values inserted.
 $script:FujiCommandClimb = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('(?<=[\\/:])\.\.+(?=[\\/\s"\x27]|$)', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 # The text before a quote that wraps a whole command (cmd /c "...", powershell -Command "..."): it quotes no argument
-$script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('(?:^|\s)(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
+$script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('^(?=.*\b(?:cmd|powershell|pwsh)\b)(?:.*\s)?(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
 function Test-FujiCommandEscape {
     param([hashtable]$Run, [string]$Text, [string]$Value)
     $quotes = '"'
-    $other = '[\s,;=]["\x27]?(\\|[A-Za-z]:|\.\.[\\/])'     # another path after a separator
+    $other = '[\s,;=]["\x27]?(\\|//|/[^\s/]+/|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'     # another path after a separator
     if ($script:FujiPowerShellCommand.IsMatch($Value)) {
         $quotes = '"' + [char]0x27
-        $other = '[\s,;=]["\x27]?([\\/]|[A-Za-z]:|\.\.[\\/])'
+        $other = '[\s,;=]["\x27]?([\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'
     }
     $said = New-Object -TypeName System.Text.StringBuilder
     $argument = ''     # this argument up to here
+    $written = ''      # the same as the step writes it, with x for a value
     $quote = ''        # the quote it is within
     $last = 0
     foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
@@ -5265,17 +5266,17 @@ function Test-FujiCommandEscape {
         for ($i = $last; $i -lt $m.Index; $i++) {
             $one = [string]$Text[$i]
             if ($quote -ne '') {
-                if ($one -eq $quote) { $quote = '' } else { $argument += $one }
+                if ($one -eq $quote) { $quote = '' } else { $argument += $one; $written += $one }
             } elseif ($quotes.Contains($one)) {
-                # (cmd /c "C:\my tools\{{1}}.bat" is one quoted program)
-                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch '^(?:[A-Za-z]:|\\)[^"]*\.(?:bat|cmd|exe|com)"?\s*$') { $argument = '' } else { $quote = $one }
-            } elseif ([char]::IsWhiteSpace($Text[$i])) { $argument = '' }
-            else { $argument += $one }
+                # (cmd /c "C:\my tools\{{1}}.bat" is one quoted program, "C:\tool.bat {{1}}" a command)
+                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch '^(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1)\s)[^"]*\{\{') { $argument = ''; $written = '' } else { $quote = $one }
+            } elseif ([char]::IsWhiteSpace($Text[$i])) { $argument = ''; $written = '' }
+            else { $argument += $one; $written += $one }
         }
         $last = $m.Index + $m.Length
         $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
         # an argument of its own; an option (/LOG: -o= out=); a web or mail address
-        if ($argument -match '^$|^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|(?:https?|ftp)://|mailto:') { [void]$said.Append($inserted) }
+        if ($argument -eq '' -or $written -match '^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|^[^\\]*(?:(?:https?|ftp)://|mailto:)') { [void]$said.Append($inserted) }
         else {
             [void]$said.Append('x')
             if ($argument -match '\\|^[A-Za-z]:') {
@@ -5288,6 +5289,7 @@ function Test-FujiCommandEscape {
             }
         }
         $argument += $inserted
+        $written += 'x'
     }
     [void]$said.Append($Text.Substring($last))
     if ($script:FujiCommandClimb.Matches($Value).Count -gt $script:FujiCommandClimb.Matches($said.ToString()).Count) { return $true }
@@ -6041,10 +6043,15 @@ function Get-FujiMailAddress {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
     $list = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $blank = New-Object -TypeName 'System.Collections.Generic.List[string]'
     foreach ($part in [regex]::Split([string]$Text, '[;,\uFF1B\u3001\r\n](?![^{}]*\}\})')) {
         $named = [regex]::Match($part, '^(?:\{\{[^{}]+\}\}|[^<>@{}])*<([^<>]*)>\s*$')
         $entries = Split-FujiAddress $part -StepText
-        if ($named.Success) { $entries = @($named.Groups[1].Value.Trim()) }
+        if ($named.Success) {
+            $entries = @($named.Groups[1].Value.Trim())
+            # a name without its address: the mail would go to the others only
+            if ((Expand-FujiRunText -Run $Run -Text $entries[0]).Trim() -eq '') { $blank.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $part).Trim() 60)); continue }
+        }
         foreach ($entry in $entries) {
             if (-not $named.Success -and $entry -match '^\{\{[^{}]+\}\}$') {
                 foreach ($a in (Split-FujiAddress (Expand-FujiRunText -Run $Run -Text $entry))) { $list.Add($a) }
@@ -6056,7 +6063,7 @@ function Get-FujiMailAddress {
             if (Test-FujiInsertedMark -Text $address -Written $entry -Pattern $script:FujiAddressUnsafe) { $unsafe.Add((Format-FujiShort $address 60)) } else { $list.Add($address) }
         }
     }
-    return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray() }
+    return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray(); Blank = $blank.ToArray() }
 }
 
 # Whether the text with the values inserted holds more matches of the pattern than the step itself writes
@@ -6079,20 +6086,26 @@ function Get-FujiFormula {
     $sb = New-Object -TypeName System.Text.StringBuilder
     $last = 0
     $quote = ''
+    $depth = 0       # within [...]: a column of a table or a book
+    $escaped = $false
     foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
         $before = $Text.Substring($last, $m.Index - $last)
         [void]$sb.Append($before)
         foreach ($ch in $before.ToCharArray()) {
             $one = [string]$ch
-            if ($one -eq $quote) { $quote = '' } elseif ($quote -eq '' -and ($one -eq '"' -or $one -eq "'")) { $quote = $one }
+            if ($depth -gt 0) {
+                if ($escaped) { $escaped = $false } elseif ($one -eq "'") { $escaped = $true } elseif ($one -eq '[') { $depth++ } elseif ($one -eq ']') { $depth-- }
+            } elseif ($quote -eq '' -and $one -eq '[') { $depth = 1 }
+            elseif ($one -eq $quote) { $quote = '' } elseif ($quote -eq '' -and ($one -eq '"' -or $one -eq "'")) { $quote = $one }
         }
         $value = Expand-FujiRunText -Run $Run -Text $m.Value
         $next = $m.Index + $m.Length
-        if ($quote -eq '"') { $value = $value.Replace('"', '""') }
+        if ($depth -gt 0) { if ($value -match '[\[\]#@\x27\r\n]') { $unsafe.Add((Format-FujiShort $value 40)) } }
+        elseif ($quote -eq '"') { $value = $value.Replace('"', '""') }
         elseif ($quote -eq "'") {
-            # a sheet or book name; at the start and before a "\" it may be the folder of the book
+            # a sheet or book name; at the start and before a "\" or "[" it may be the folder of the book
             $bad = '[\[\]\\/:*?\r\n]'
-            if ($before.EndsWith("'") -and $next -lt $Text.Length -and $Text[$next] -eq '\') { $bad = '[\[\]*?\r\n]' }
+            if ($before.EndsWith("'") -and $next -lt $Text.Length -and '\['.Contains([string]$Text[$next])) { $bad = '[\[\]*?\r\n]' }
             if ($value -match $bad) { $unsafe.Add((Format-FujiShort $value 40)) }
             $value = $value.Replace("'", "''")
         } else {
@@ -6101,7 +6114,9 @@ function Get-FujiFormula {
             $number = $value
             # a sign after a letter or a digit ("A{{1}}") would be a calculation
             if ($m.Index -gt 0 -and [string]$Text[$m.Index - 1] -notmatch '[\p{L}\p{N}_.$})]') { $number = $value -replace '^[+-]', '' }
-            if ($value -ne '' -and $number -notmatch $script:FujiFormulaNumber -and $value -notmatch $script:FujiFormulaName) { $unsafe.Add((Format-FujiShort $value 40)) }
+            # before a "(" it would be the function the formula calls
+            $calls = $Text.Substring($next) -match '^(?:[\p{L}\p{N}_.]|\{\{[^{}]+\}\})*\s*\('
+            if ($value -ne '' -and ($calls -or ($number -notmatch $script:FujiFormulaNumber -and $value -notmatch $script:FujiFormulaName))) { $unsafe.Add((Format-FujiShort $value 40)) }
         }
         [void]$sb.Append($value)
         $last = $next
@@ -6200,6 +6215,8 @@ function Invoke-FujiMail {
     $toList = Get-FujiMailAddress -Run $Run -Text $Settings['to']
     $ccList = Get-FujiMailAddress -Run $Run -Text $Settings['cc']
     $unsafe = @($toList.Unsafe) + @($ccList.Unsafe)
+    $blank = @($toList.Blank) + @($ccList.Blank)
+    if ($blank.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.mailBlankAddress' ($blank -join ([string][char]0x3001)))) }
     if ($unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.mailToUnsafe' ($unsafe -join ([string][char]0x3001)))) }
     $to = $toList.List
     if ($to.Count -eq 0) { return (Get-FujiRunError (Get-FujiText 'run.mailNoTo')) }
