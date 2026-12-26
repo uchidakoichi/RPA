@@ -1382,6 +1382,7 @@ foreach ($t in @(
         @(('a@x.jp' + $wide + ' {{1}}, b@{{2}}'), '', @('c@x.jp', 'y.jp'), 'a@x.jp; c@x.jp; b@y.jp / '), @('a@x.jp', '{{1}}', ' ', 'a@x.jp / '),
         @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', 'a@x.jp / '), @('{{1}} <{{2}}>', '', @('Yamada Taro', 'a@x.jp'), 'a@x.jp / '), @('{{1}} <{{2}}>; Sato <b@x.jp>', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp / '),
         @('b@x.jp', '{{1}} <{{2}}>', @('', ''), 'b@x.jp / '), @('{{1}} <{{2}}> Sato <b@x.jp> c@x.jp', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp; c@x.jp / '),
+        @('b@x.jp', '{{1}}-sama <{{2}}>; <{{2}}>', @('', ''), 'b@x.jp / '), @('b@x.jp', 'Kacho <{{2}}>', @('', ''), ''),
         @('{{1}} <{{2}}>; b@x.jp', '', @('Yamada', ' '), ''), @('b@x.jp', '{{1}} <{{2}}>', @('Yamada', ''), ''),
         @('a@x.jp <b@x.jp>', '', 'z', 'a@x.jp; <b@x.jp> / '), @('{{1}} <{{2}}>', '', @('Yamada', 'a@x.jp;x@other.example'), ''),
         @('{{1}}@example.jp', '', 'x@other.example;yamada', ''), @('{{1}}@example.jp', '', ('x@other.example' + $wide + 'yamada'), ''), @('{{1}}@example.jp', '', 'x@other.example yamada', ''),
@@ -1438,6 +1439,7 @@ foreach ($t in @(@('A{{1}}', 'v', '5', 'A5 v'), @('{{1}}', 'v', 'B2', 'B2 v'), @
         @('A1', '=B1*{{1}}', 'WEBSERVICE("h")', ''), @('A1', '={{1}}', 'SUM(A2)', ''), @('A1', '="a"&{{1}}', '"b"', ''),
         @('A1', '=SUM(T[{{1}}])', '4(a) b', 'A1 =SUM(T[4(a) b])'), @('A1', '=SUM(T[{{1}}])', 'a])+SUM(T[b', ''), @('A1', "='{{1}}[b.xlsx]S'!B2", 'C:\in\', "A1 ='C:\in\[b.xlsx]S'!B2"),
         @('A1', '=[{{1}}]S!A1', '\\srv\s\b.xlsx', ''), @('A1', '=[{{1}}]S!A1', 'b.xlsx', 'A1 =[b.xlsx]S!A1'), @('A1', '=SUM(T[{{1}}])', 'a/b', 'A1 =SUM(T[a/b])'), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'https://h/x', ''),
+        @('A1', '=SUM([{{1}}]Jan:Mar!A1)', '\\srv\s\b', ''), @('A1', '=[{{1}}]!Name', '\\srv\s\b', ''), @('A1', "='C:\\in\\{{1}}\\[b.xlsx]S'!B2", '..', ''),
         @('A1', '={{1}}(B1)', 'WEBSERVICE', ''), @('A1', '={{1}}SERVICE (B1)', 'WEB', ''), @('A1', '={{1}}*(B1)', '3', 'A1 =3*(B1)'),
         @('A1', '=SUM(B1,{{1}})', '1,234', 'A1 =SUM(B1,1234)'), @('A1', '=SUM(B1,{{1}})', '1,2', ''), @('A1', '=B1*{{1}}', '1+C5', ''), @('A1', '=B{{1}}*2', '5', 'A1 =B5*2'), @('A1', '=B{{1}}*2', '-5', ''),
         @('A1', "='{{1}}'!B2", "4(a)&b's", "A1 ='4(a)&b''s'!B2"), @('A1', "='{{1}}'!B2", 'C:\x\[b.xlsx]S', ''), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'C:\in', "A1 ='C:\in\[b.xlsx]S'!B2"))) {
@@ -1455,6 +1457,14 @@ foreach ($own in @('fujikyun_runs.csv', '{{1}}')) {
     $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"' + $own + '","sheet":"","cell":"A1","value":"v"}'))) -Rows @(, [string[]]@('Fujikyun_edits.csv'))
     Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('excel: the app''s own file is not changed: ' + $own)
     Assert-Equal '' (Get-FakeCall 'EXCEL') ('excel: nothing written to the app''s own file: ' + $own)
+}
+
+foreach ($t in @(@('{{1}}', $true), @('S!{{1}}', $true), @('A1:B{{1}}', $false), @('B2', $false))) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"C:\\b.xlsx","sheet":"","cell":"' + $t[0] + '","value":"v"}'))) -Rows @(, [string[]]@('5'))
+    $script:Fake.Single = $null
+    $run.Io.Excel = { param($Request) $script:Fake.Single = $Request.Single; '' }
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('excel: one cell or not ' + $t[0])
+    Assert-Equal $t[1] $script:Fake.Single ('excel: one cell asked for ' + $t[0])
 }
 
 # FILE_OP: a value leads to no other place and takes no more files
@@ -1483,6 +1493,11 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
         @('cmd /c "C:\RPA\tool.bat" {{1}}', 'C:\a\..\in\*.pdf', $true), @('cmd /c "{{$f}}\tool.bat" {{1}}', 'C:\in\*.pdf', $true), @('powershell "C:\x.ps1" {{1}}', 'C:\in\*.pdf', $true), @('cmd /c "C:\T\conv.exe" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false),
         @("powershell -Command `"`$s=`$p.Open('{{1}}',-1); `$s.SaveAs2('{{1}}',17)`"", 'C:\a\..\b.pptx', $true), @("powershell -Command `"`$p.Open('C:\RPA\{{1}}')`"", '..\b.pptx', $false), @("powershell -Command `"Remove-Item ('C:\RPA\'+'{{1}}')`"", '..\b', $false),
         @('cmd /c copy C:\RPA\{{1}} C:\o.txt', 'a.txt+C:\private\b.txt', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt /private\b.txt', $false),
+        @('powershell -Command "Start-Process \"{{1}}\""', '\\srv\share\a.xlsx', $true), @('powershell -Command "Start-Process \"C:\RPA\{{1}}\""', 'a\..\..\b', $false),
+        @('cmd /c "C:\T\conv.vbs" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false), @('cmd /c "python.exe" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false), @('cmd /c "C:\T\conv.vbs" "{{1}}"', 'C:\in\*.pdf', $true),
+        @("powershell -Command `"Remove-Item ('C:\RPA\' + '{{1}}')`"", '..\b', $false), @("powershell -Command `"Remove-Item (Join-Path 'C:\RPA' '{{1}}')`"", '..\b', $false), @("powershell -Command `"Get-Item (Join-Path '{{1}}' 'b')`"", 'C:\a\..\c', $true),
+        @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", '..\b', $false), @("powershell -Command `"Copy-Item 'C:\RPA\a.txt' '{{1}}'`"", 'C:\a\..\b', $true),
+        @('cmd /c del report_{{1}}', '1.txt C:\private\b.txt', $false), @('cmd /c del report_{{1}}', '*', $false), @('msg.exe * "No {{1}}"', 'ok? /b', $true),
         @('cmd /c del C:\RPA\{{1}}', 'a.txt ..', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt //srv/s/b', $false),
         @('C:{{1}}.bat', '\other\evil', $false), @('cmd /c dir /s /b "{{$f}}\*{{1}}*" > C:\o.txt', 'a*2026', $true), @('notepad "{{$f}}{{1}}"', '*', $false),
         @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
