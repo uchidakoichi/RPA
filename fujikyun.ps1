@@ -934,7 +934,7 @@ function Get-FujiMacroProblem {
                     if ($Columns -ge 0 -and $col -gt $Columns) { & $add $i 'warn' (Get-FujiText 'check.csvColumn' $col $Columns) }
                 }
                 { $_ -in @('EXCEL_READ', 'EXCEL_WRITE') } { Test-FujiCheckPath -Path $p['path'] -Folder $false -Index $i -Add $add -PathExists $PathExists }
-                'MAIL' { foreach ($a in (Split-FujiPathList ([string]$p['attach']))) { Test-FujiCheckPath -Path $a -Folder $false -Index $i -Add $add -PathExists $PathExists } }
+                'MAIL' { foreach ($a in (Split-FujiPathList ([string]$p['attach']) -StepText)) { Test-FujiCheckPath -Path $a -Folder $false -Index $i -Add $add -PathExists $PathExists } }
                 'FILE_OP' {
                     $src = ([string]$p['src']).Trim().Trim('"')
                     if ($src -and $src -notmatch '\{\{') {
@@ -5970,10 +5970,12 @@ function Split-FujiAddress {
     return , @([regex]::Split([string]$Text, '[;,\uFF1B\u3001\s]+') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 }
 
+# -StepText: the text as written in the step, where a ";" inside {{...}} (a CSV heading) does not split
 function Split-FujiPathList {
-    param([AllowEmptyString()][string]$Text)
-    # not at a ";" inside {{...}} (a CSV heading may hold one)
-    return , @([regex]::Split([string]$Text, '[;\uFF1B](?![^{}]*\}\})') | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
+    param([AllowEmptyString()][string]$Text, [switch]$StepText)
+    $separator = '[;\uFF1B]'
+    if ($StepText) { $separator += '(?![^{}]*\}\})' }
+    return , @([regex]::Split([string]$Text, $separator) | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
 }
 
 # The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
@@ -5986,7 +5988,7 @@ function Get-FujiAttachment {
     $paths = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $climb = '(?<=^|[\\/])\s*\.\.[. ]*(?=[\\/]|$)'
-    foreach ($entry in (Split-FujiPathList $Text)) {
+    foreach ($entry in (Split-FujiPathList $Text -StepText)) {
         $folder = ''
         $rest = $entry
         if ($entry -match '^\{\{[^{}]+\}\}') {
@@ -5998,14 +6000,19 @@ function Get-FujiAttachment {
             }
             $value = $value.Trim('"')
             $after = $entry.Substring($first.Length)
-            if ($value -ne '' -and ($after -match '^[\\/]' -or ($first -match '^\{\{\s*\$' -and $value -match '[\\/]$'))) { $folder = $value; $rest = $after }
+            # (a CSV heading "$x" wins over the variable x)
+            $key = $first.Trim('{', '}').Trim()
+            $isVar = $key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0
+            if ($value -ne '' -and ($after -match '^[\\/]' -or ($isVar -and $value -match '[\\/]$'))) { $folder = $value; $rest = $after }
         }
         $path = (Expand-FujiRunText -Run $Run -Text $rest).Trim().Trim('"')
         if ($folder -eq '' -and $path -eq '') { continue }
         $written = $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
         $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
-        # "{{1}}\..": an empty value would make the ".." take away a folder of the step
-        if ($rest -match ('(?s)\}\}.*' + $climb)) { $bad = $true }
+        if ($rest -match ('(?s)\}\}.*' + $climb)) {
+            # "{{1}}\..": a value that names nothing would make the ".." take away a folder of the step
+            foreach ($m in $script:FujiPlaceholder.Matches($rest)) { if ((Expand-FujiRunText -Run $Run -Text $m.Value) -match '^[\s.\\/]*$') { $bad = $true } }
+        }
         if ($folder -eq '') {
             foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
             # "{{folder}}\a.pdf" without a folder: not the root of the drive

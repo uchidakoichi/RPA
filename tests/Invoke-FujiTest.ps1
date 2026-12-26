@@ -1383,6 +1383,7 @@ foreach ($t in @(
         @('{{1}}', 'C:\x.pdf;C:\y.pdf', 'C:\x.pdf|C:\y.pdf'), @(('C:\\z.pdf' + $wide + ' {{1}}'), ('C:\x.pdf' + $wide + 'C:\y.pdf'), 'C:\z.pdf|C:\x.pdf|C:\y.pdf'),
         @('C:\\app\\..\\out\\{{1}}.pdf', 'a', 'C:\app\..\out\a.pdf'), @('{{1}}\\a.pdf', 'C:\out', 'C:\out\a.pdf'), @('{{1}}', '', ''),
         @('{{1}}\\{{2}}.pdf', @('C:\w\..\out', 'a;b'), 'C:\w\..\out\a;b.pdf'),
+        @('{{1}}', 'C:\x.pdf;C:\y}}.pdf', 'C:\x.pdf|C:\y}}.pdf'), @('C:\\out\\{{1}}\\..\\c\\g.pdf', '202612', 'C:\out\202612\..\c\g.pdf'),
         @('{{1}}\\a.pdf', '\\server\share', '\\server\share\a.pdf'))) {
     $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"' + $t[0] + '"}'))) -Rows @(, [string[]]@($t[1]))
     $script:Fake.Files = @($t[2].Split('|'))
@@ -1395,6 +1396,9 @@ foreach ($t in @(@('a', 'done', 'C:\out\a.pdf'), @('..\private\secret', 'error',
     Assert-Equal $t[1] (Invoke-FujiRun -Run $run) ('mail: a variable that ends with a separator is the folder <- ' + $t[0])
     Assert-Equal $t[2] $script:Fake.Attached ('mail: attached from the folder in a variable <- ' + $t[0])
 }
+$run = New-TestRun -Steps @(@('MAIL', '{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"{{$f}}{{2}}.pdf"}')) -Rows @(, [string[]]@('C:\private\', 'secret')) -Header @('$f', 'b')
+$script:Fake.Files = @('C:\private\secret.pdf')
+Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'mail: a CSV heading that looks like a variable is no folder'
 $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"C:\\z.pdf;{{a' + $wide + 'b;c}}"}'))) -Rows @(, [string[]]@('C:\x.pdf')) -Header @('a' + $wide + 'b;c')
 $script:Fake.Files = @('C:\z.pdf', 'C:\x.pdf')
 Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'mail: a heading with a separator in it'
