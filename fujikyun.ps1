@@ -6008,7 +6008,7 @@ function Split-FujiPathList {
 # climbs out with ".." or is a drive, share or root.
 function Get-FujiStepPath {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
-    $climb = '(?<=^|[\\/])\s*\.\.[. ]*(?=[\\/]|$)'
+    $climb = '(?<=^|[\\/]|^[A-Za-z]:)\s*\.\.[. ]*(?=[\\/]|$)'
     $entry = ([string]$Text).Trim().Trim('"').Trim()
     $folder = ''
     $rest = $entry
@@ -6016,8 +6016,9 @@ function Get-FujiStepPath {
         $first = $Matches[0]
         $value = (Expand-FujiRunText -Run $Run -Text $first).TrimStart().TrimStart('"')
         $after = $entry.Substring($first.Length)
-        # (a space at its end is a part of the name in "{{$base}}2026.xlsx")
-        if ($after -eq '' -or $after -match '^[\\/]') { $value = $value.TrimEnd().TrimEnd('"') }
+        # (a space at its end is a part of the name in "{{$base}}2026.xlsx", a quote or line end is not)
+        if ($after -eq '' -or $after -match '^[\\/]' -or $value -match '"\s*$') { $value = $value.TrimEnd().TrimEnd('"') }
+        $value = $value.TrimEnd([char[]]@(13, 10))
         if ($after -eq '') { return @{ Path = $value; Unsafe = $false } }
         # (a CSV heading "$x" wins over the variable x)
         $key = $first.Trim('{', '}').Trim()
@@ -6034,6 +6035,10 @@ function Get-FujiStepPath {
     }
     # a root the step does not write; "C:" alone is not yet the root of the drive
     foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}', '^[A-Za-z]:[\\/]')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
+    # "\\{{1}}...": a value may be the name of the server, not a path of its own or a device ("\\?\", "\\.\")
+    if ($rest -match '^[\\/]{2}[^\\/]*') {
+        foreach ($m in $script:FujiPlaceholder.Matches($Matches[0])) { if ((Expand-FujiRunText -Run $Run -Text $m.Value) -match '[\\/]|^\s*[?.]?\s*$') { $bad = $true } }
+    }
     # "{{folder}}\a.pdf" without a folder: not the root of the drive
     if ($folder -eq '' -and $path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
     return @{ Path = $path; Unsafe = $bad }

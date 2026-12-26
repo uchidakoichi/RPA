@@ -1399,6 +1399,8 @@ Assert-Equal 'a@x.jp / ' $script:Fake.MailTo 'mail: sent to a heading with separ
 foreach ($t in @(@('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', 'a', 'C:\out\a.xlsx'), @('EXCEL_WRITE', '{{1}}', '"C:\b\a.xlsx"', 'C:\b\a.xlsx'), @('EXCEL_WRITE', '{{1}}\\a.xlsx', 'C:\b', 'C:\b\a.xlsx'),
         @('EXCEL_WRITE', '"C:\\out\\{{1}}.xlsx"', '2026\a', 'C:\out\2026\a.xlsx'), @('EXCEL_READ', 'C:\\out\\{{1}}.xlsx', '..\b\a', 'C:\out\..\b\a.xlsx'),
         @('EXCEL_WRITE', '{{1}}\\a.xlsx', ' "C:\b" ', 'C:\b\a.xlsx'),
+        @('EXCEL_WRITE', '\\\\{{1}}\\s\\a.xlsx', 'srv', '\\srv\s\a.xlsx'), @('EXCEL_WRITE', '\\\\srv\\{{1}}.xlsx', 's\a', '\\srv\s\a.xlsx'), @('EXCEL_WRITE', '\\\\{{1}}.xlsx', '?\C:\master\ledger', ''),
+        @('EXCEL_WRITE', '\\\\{{1}}.xlsx', 'localhost\C$\master\ledger', ''), @('EXCEL_WRITE', '\\\\{{1}}\\C:\\a.xlsx', '?', ''), @('EXCEL_WRITE', 'C:{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', 'C:{{1}}.xlsx', 'a', 'C:a.xlsx'),
         @('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', 'C:\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', '\\server\master\ledger', ''),
         @('EXCEL_WRITE', 'C:{{1}}.xlsx', '\master\ledger', ''))) {
     $run = New-TestRun -Steps @(@($t[0], ('{"path":"' + $t[1].Replace('"', '\"') + '","sheet":"","cell":"A1","value":"v","name":"n"}'))) -Rows @(, [string[]]@($t[2]))
@@ -1408,6 +1410,12 @@ foreach ($t in @(@('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', 'a', 'C:\out\a.xlsx'), 
     Assert-Equal $t[3] $script:Fake.ExcelPath ('excel: book of ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
 }
 
+foreach ($v in @('\"C:\\out\\report\"', '\"C:\\out\\report\" \r\n', 'C:\\out\\report\r\n')) {
+    $run = New-TestRun -Steps @(@('SET_VAR', ('{"name":"f","value":"' + $v + '","mode":"TEXT"}')), @('MAIL', '{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"{{$f}}_{{1}}.pdf"}')) -Rows @(, [string[]]@('1'))
+    $script:Fake.Files = @('C:\out\report_1.pdf')
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('mail: a variable in quotes or with a line end: ' + $v)
+    Assert-Equal 'C:\out\report_1.pdf' $script:Fake.Attached ('mail: attached by a variable in quotes or with a line end: ' + $v)
+}
 $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\data\\report ","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@('2026'))
 Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a variable that ends with a space'
 Assert-Equal 'C:\data\report 2026.xlsx' $script:Fake.ExcelPath 'excel: the space stays in the name of the book'
