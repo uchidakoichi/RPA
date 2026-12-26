@@ -1497,7 +1497,7 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
         @('cmd /c "C:\T\conv.vbs" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false), @('cmd /c "python.exe" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false), @('cmd /c "C:\T\conv.vbs" "{{1}}"', 'C:\in\*.pdf', $true),
         @("powershell -Command `"Remove-Item ('C:\RPA\' + '{{1}}')`"", '..\b', $false), @("powershell -Command `"Remove-Item (Join-Path 'C:\RPA' '{{1}}')`"", '..\b', $false), @("powershell -Command `"Get-Item (Join-Path '{{1}}' 'b')`"", 'C:\a\..\c', $true),
         @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", '..\b', $false), @("powershell -Command `"Copy-Item 'C:\RPA\a.txt' '{{1}}'`"", 'C:\a\..\b', $true),
-        @('cmd /c del report_{{1}}', '1.txt C:\private\b.txt', $false), @('cmd /c del report_{{1}}', '*', $false),
+        @('cmd /c del report_{{1}}', '1.txt C:\private\b.txt', $false), @('cmd /c del report_{{1}}', '*', $false), @('powershell -Command "rm report_{{1}}"', '*', $false), @('powershell -Command "Set-Content report_{{1}} x"', '*', $false), @('xcopy.exe report_{{1}} out', '*', $false),
         @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", 'C:\private\b.txt', $false), @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", 'b.txt', $true),
         @('msg * No:_{{1}}', 'ok? A:b /c', $true), @('cmd /c echo No_{{1}},{{1}}>>C:\log.txt', 'ok? A:b', $true), @('msg.exe * "No {{1}}"', 'ok? /b', $true),
         @('cmd /c del C:\RPA\{{1}}', 'a.txt ..', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt //srv/s/b', $false),

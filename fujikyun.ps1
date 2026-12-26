@@ -5295,7 +5295,7 @@ function Test-FujiCommandEscape {
             # [IO.Path]::Combine drops the parts before a full path
             if ($Text.Substring(0, $m.Index) -match '::Combine\s*\([^;|)]*[^\s;|)(\x27"][^;|)]*$' -and $inserted -match '^\s*(?:[\\/]|[A-Za-z]:)') { return $true }
             # a word without a "\" is a file name for a command that works on files, else it may be a sentence
-            if ($argument -match '\\|^[A-Za-z]:' -or ($written -notmatch '\s' -and $Text.Substring(0, $m.Index) -match '(?:^|[\s"&|(;])(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|(?:Remove|Copy|Move|Rename)-Item)\s')) {
+            if ($argument -match '\\|^[A-Za-z]:' -or ($written -notmatch '\s' -and $Text.Substring(0, $m.Index) -match '(?:^|[\s"&|(;])(?:(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace|rm|ri|cp|cpi|mv|mi|rni|sc|ac|clc|gc|cat)(?:\.exe)?|(?:Remove|Copy|Move|Rename|Clear|Set|Get)-Item|(?:Set|Add|Clear|Get)-Content|Out-File)\s')) {
                 # the root of the drive, or a server, where the step writes only "C:" or "\"
                 if ($argument -match '^(?:[A-Za-z]:|\\)$' -and $inserted -match '^\s*[\\/]') { return $true }
                 # (also 'C:\RPA\'+'{{1}}', where the ".." follows a quote)
