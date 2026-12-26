@@ -1383,18 +1383,21 @@ foreach ($t in @(
         @('{{1}}', 'C:\x.pdf;C:\y.pdf', 'C:\x.pdf|C:\y.pdf'), @(('C:\\z.pdf' + $wide + ' {{1}}'), ('C:\x.pdf' + $wide + 'C:\y.pdf'), 'C:\z.pdf|C:\x.pdf|C:\y.pdf'),
         @('C:\\app\\..\\out\\{{1}}.pdf', 'a', 'C:\app\..\out\a.pdf'), @('{{1}}\\a.pdf', 'C:\out', 'C:\out\a.pdf'), @('{{1}}', '', ''),
         @('{{1}}\\{{2}}.pdf', @('C:\w\..\out', 'a;b'), 'C:\w\..\out\a;b.pdf'),
-        @('{{1}}', 'C:\x.pdf;C:\y}}.pdf', 'C:\x.pdf|C:\y}}.pdf'), @('C:\\out\\{{1}}\\..\\c\\g.pdf', '202612', 'C:\out\202612\..\c\g.pdf'),
+        @('{{1}}', 'C:\x.pdf;C:\y}}.pdf', 'C:\x.pdf|C:\y}}.pdf'), @('C:\\out\\{{1}}\\..\\c\\g.pdf', '202612', 'C:\out\202612\..\c\g.pdf'), @('C:\\out\\{{1}}\\..\\c\\g{{2}}.pdf', @('202612', ''), 'C:\out\202612\..\c\g.pdf'),
         @('{{1}}\\a.pdf', '\\server\share', '\\server\share\a.pdf'))) {
     $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"' + $t[0] + '"}'))) -Rows @(, [string[]]@($t[1]))
     $script:Fake.Files = @($t[2].Split('|'))
     Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('mail: attachments ' + $t[0] + ' <- ' + $t[1])
     Assert-Equal $t[2] $script:Fake.Attached ('mail: attached files ' + $t[0] + ' <- ' + $t[1])
 }
-foreach ($t in @(@('a', 'done', 'C:\out\a.pdf'), @('..\private\secret', 'error', ''))) {
-    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\out\\","mode":"TEXT"}'), @('MAIL', '{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"{{$f}}{{1}}.pdf"}')) -Rows @(, [string[]]@($t[0]))
-    $script:Fake.Files = @('C:\out\a.pdf', 'C:\out\..\private\secret.pdf')
-    Assert-Equal $t[1] (Invoke-FujiRun -Run $run) ('mail: a variable that ends with a separator is the folder <- ' + $t[0])
-    Assert-Equal $t[2] $script:Fake.Attached ('mail: attached from the folder in a variable <- ' + $t[0])
+foreach ($t in @(@('C:\\out\\', '{{$f}}{{1}}.pdf', 'a', 'C:\out\a.pdf'), @('C:\\out\\', '{{$f}}{{1}}.pdf', '..\private\secret', ''), @('C:\\out\\r', '{{$f}}.pdf', 'z', 'C:\out\r.pdf'),
+        @('C:\\out\\r', '{{$f}}_{{1}}.pdf', 'a;b', 'C:\out\r_a;b.pdf'), @('C:\\out\\.', '{{$f}}{{1}}.pdf', '.\private\secret', ''), @('C:\\out\\r', '{{$f}}{{1}}.pdf', '\..\..\private\secret', ''))) {
+    $run = New-TestRun -Steps @(@('SET_VAR', ('{"name":"f","value":"' + $t[0] + '","mode":"TEXT"}')), @('MAIL', ('{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"' + $t[1] + '"}'))) -Rows @(, [string[]]@($t[2]))
+    $script:Fake.Files = @('C:\out\..\private\secret.pdf', 'C:\out\r\..\..\private\secret.pdf', $t[3])
+    $want = 'done'
+    if ($t[3] -eq '') { $want = 'error' }
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('mail: a path that begins with a variable: ' + $t[1] + ' <- ' + $t[2])
+    Assert-Equal $t[3] $script:Fake.Attached ('mail: attached by a path that begins with a variable: ' + $t[1] + ' <- ' + $t[2])
 }
 $run = New-TestRun -Steps @(@('MAIL', '{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"{{$f}}{{2}}.pdf"}')) -Rows @(, [string[]]@('C:\private\', 'secret')) -Header @('$f', 'b')
 $script:Fake.Files = @('C:\private\secret.pdf')
