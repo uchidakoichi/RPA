@@ -951,13 +951,15 @@ function Invoke-FujiWatchRule {
 $script:FujiCommandClimb = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('(?<=[\\/:])\.\.+(?=[\\/\s"\x27]|$)', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 # The text before a quote that wraps a whole command (cmd /c "...", powershell -Command "..."): it quotes no argument
 $script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('^(?=.*\b(?:cmd|powershell|pwsh)\b)(?:.*\s)?(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
+# ... unless it quotes the program only: "C:\my tools\{{1}}.bat", "C:\tool.bat" {{1}} (but not "C:\tool.bat {{1}}")
+$script:FujiCommandProgram = '^(?:(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1)\s)[^"]*\{\{|(?:[A-Za-z]:|\\|\{\{)(?![^"]*\.(?:bat|cmd|exe|com|ps1)\s)[^"]*\.(?:bat|cmd|exe|com|ps1)")'
 function Test-FujiCommandEscape {
     param([hashtable]$Run, [string]$Text, [string]$Value)
     $quotes = '"'
-    $other = '[\s,;=]["\x27]?(\\|//|/[^\s/]+/|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'     # another path after a separator
+    $other = '[\s,;=+]["\x27]?(\\|//|/[^\s\\/]+[\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'     # another path after a separator
     if ($script:FujiPowerShellCommand.IsMatch($Value)) {
         $quotes = '"' + [char]0x27
-        $other = '[\s,;=]["\x27]?([\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'
+        $other = '[\s,;=+]["\x27]?([\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'
     }
     $said = New-Object -TypeName System.Text.StringBuilder
     $argument = ''     # this argument up to here
@@ -971,8 +973,12 @@ function Test-FujiCommandEscape {
             if ($quote -ne '') {
                 if ($one -eq $quote) { $quote = '' } else { $argument += $one; $written += $one }
             } elseif ($quotes.Contains($one)) {
-                # (cmd /c "C:\my tools\{{1}}.bat" is one quoted program, "C:\tool.bat {{1}}" a command)
-                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch '^(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1)\s)[^"]*\{\{') { $argument = ''; $written = '' } else { $quote = $one }
+                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch $script:FujiCommandProgram) { $argument = ''; $written = '' }
+                else {
+                    # .Open('{{1}}') of PowerShell: the quoted text is an argument of its own
+                    if ($quotes.Length -gt 1 -and $i -gt 0 -and '(,=;'.Contains([string]$Text[$i - 1])) { $argument = ''; $written = '' }
+                    $quote = $one
+                }
             } elseif ([char]::IsWhiteSpace($Text[$i])) { $argument = ''; $written = '' }
             else { $argument += $one; $written += $one }
         }
@@ -985,7 +991,8 @@ function Test-FujiCommandEscape {
             if ($argument -match '\\|^[A-Za-z]:') {
                 # the root of the drive, or a server, where the step writes only "C:" or "\"
                 if ($argument -match '^(?:[A-Za-z]:|\\)$' -and $inserted -match '^\s*[\\/]') { return $true }
-                if ($inserted -match $other) { return $true }
+                # (also 'C:\RPA\'+'{{1}}', where the ".." follows a quote)
+                if ($inserted -match $other -or $inserted -match '^\s*\.\.(?:[\\/]|\s*$)') { return $true }
                 # files the step does not ask for (it may write a wildcard in this name itself)
                 $name = [regex]::Match($argument, '[^\\/]*$').Value + [regex]::Match($Text.Substring($last), '^[^\\/"\s]*').Value
                 if ($inserted -match '[*?]' -and $name -notmatch '[*?]') { return $true }
@@ -1747,13 +1754,17 @@ function Get-FujiMailAddress {
     $list = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $blank = New-Object -TypeName 'System.Collections.Generic.List[string]'
-    foreach ($part in [regex]::Split([string]$Text, '[;,\uFF1B\u3001\r\n](?![^{}]*\}\})')) {
+    foreach ($part in [regex]::Split([string]$Text, '(?:[;,\uFF1B\u3001\r\n]|(?<=>)\s)(?![^{}]*\}\})')) {
         $named = [regex]::Match($part, '^(?:\{\{[^{}]+\}\}|[^<>@{}])*<([^<>]*)>\s*$')
         $entries = Split-FujiAddress $part -StepText
         if ($named.Success) {
             $entries = @($named.Groups[1].Value.Trim())
-            # a name without its address: the mail would go to the others only
-            if ((Expand-FujiRunText -Run $Run -Text $entries[0]).Trim() -eq '') { $blank.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $part).Trim() 60)); continue }
+            if ((Expand-FujiRunText -Run $Run -Text $entries[0]).Trim() -eq '') {
+                # a name without its address: the mail would go to the others only (neither of them: nobody)
+                $left = (Expand-FujiRunText -Run $Run -Text $part).Trim()
+                if (($left -replace '[<>\s"]', '') -ne '') { $blank.Add((Format-FujiShort $left 60)) }
+                continue
+            }
         }
         foreach ($entry in $entries) {
             if (-not $named.Success -and $entry -match '^\{\{[^{}]+\}\}$') {
@@ -1803,12 +1814,16 @@ function Get-FujiFormula {
         }
         $value = Expand-FujiRunText -Run $Run -Text $m.Value
         $next = $m.Index + $m.Length
-        if ($depth -gt 0) { if ($value -match '[\[\]#@\x27\r\n]') { $unsafe.Add((Format-FujiShort $value 40)) } }
+        if ($depth -gt 0) {
+            # "[book.xlsx]Sheet!A1" names a book, "Table[column]" a heading
+            $bad = '[\[\]#@\x27\r\n]'
+            if ($Text.Substring($next) -match '^[^\[\]]*\](?:[\p{L}\p{N}_.]|\{\{[^{}]+\}\})+!') { $bad = '[\[\]\\/:*?\x27\r\n]' }
+            if ($value -match $bad) { $unsafe.Add((Format-FujiShort $value 40)) } }
         elseif ($quote -eq '"') { $value = $value.Replace('"', '""') }
         elseif ($quote -eq "'") {
             # a sheet or book name; at the start and before a "\" or "[" it may be the folder of the book
             $bad = '[\[\]\\/:*?\r\n]'
-            if ($before.EndsWith("'") -and $next -lt $Text.Length -and '\['.Contains([string]$Text[$next])) { $bad = '[\[\]*?\r\n]' }
+            if ($before.EndsWith("'") -and $next -lt $Text.Length -and '\['.Contains([string]$Text[$next])) { $bad = '[\[\]*?\r\n]|^\s*[A-Za-z][A-Za-z0-9+.-]+:' }
             if ($value -match $bad) { $unsafe.Add((Format-FujiShort $value 40)) }
             $value = $value.Replace("'", "''")
         } else {

@@ -1381,6 +1381,7 @@ foreach ($t in @(
         @('{{1}}@example.jp', '', 'yamada', 'yamada@example.jp / '), @('{{1}}', '{{2}}', @('a@x.jp;b@x.jp', 'c@x.jp, d@x.jp'), 'a@x.jp; b@x.jp / c@x.jp; d@x.jp'),
         @(('a@x.jp' + $wide + ' {{1}}, b@{{2}}'), '', @('c@x.jp', 'y.jp'), 'a@x.jp; c@x.jp; b@y.jp / '), @('a@x.jp', '{{1}}', ' ', 'a@x.jp / '),
         @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', 'a@x.jp / '), @('{{1}} <{{2}}>', '', @('Yamada Taro', 'a@x.jp'), 'a@x.jp / '), @('{{1}} <{{2}}>; Sato <b@x.jp>', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp / '),
+        @('b@x.jp', '{{1}} <{{2}}>', @('', ''), 'b@x.jp / '), @('{{1}} <{{2}}> Sato <b@x.jp> c@x.jp', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp; c@x.jp / '),
         @('{{1}} <{{2}}>; b@x.jp', '', @('Yamada', ' '), ''), @('b@x.jp', '{{1}} <{{2}}>', @('Yamada', ''), ''),
         @('a@x.jp <b@x.jp>', '', 'z', 'a@x.jp; <b@x.jp> / '), @('{{1}} <{{2}}>', '', @('Yamada', 'a@x.jp;x@other.example'), ''),
         @('{{1}}@example.jp', '', 'x@other.example;yamada', ''), @('{{1}}@example.jp', '', ('x@other.example' + $wide + 'yamada'), ''), @('{{1}}@example.jp', '', 'x@other.example yamada', ''),
@@ -1436,6 +1437,7 @@ foreach ($t in @(@('A{{1}}', 'v', '5', 'A5 v'), @('{{1}}', 'v', 'B2', 'B2 v'), @
         @('A1', '=B1*{{1}}', '-1.5', 'A1 =B1*-1.5'), @('A1', '=SUM({{1}})', 'S2!B1:B5', 'A1 =SUM(S2!B1:B5)'), @('A1', '="N: "&"{{1}}"', 'a"&WEBSERVICE("h"', 'A1 ="N: "&"a""&WEBSERVICE(""h"""'),
         @('A1', '=B1*{{1}}', 'WEBSERVICE("h")', ''), @('A1', '={{1}}', 'SUM(A2)', ''), @('A1', '="a"&{{1}}', '"b"', ''),
         @('A1', '=SUM(T[{{1}}])', '4(a) b', 'A1 =SUM(T[4(a) b])'), @('A1', '=SUM(T[{{1}}])', 'a])+SUM(T[b', ''), @('A1', "='{{1}}[b.xlsx]S'!B2", 'C:\in\', "A1 ='C:\in\[b.xlsx]S'!B2"),
+        @('A1', '=[{{1}}]S!A1', '\\srv\s\b.xlsx', ''), @('A1', '=[{{1}}]S!A1', 'b.xlsx', 'A1 =[b.xlsx]S!A1'), @('A1', '=SUM(T[{{1}}])', 'a/b', 'A1 =SUM(T[a/b])'), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'https://h/x', ''),
         @('A1', '={{1}}(B1)', 'WEBSERVICE', ''), @('A1', '={{1}}SERVICE (B1)', 'WEB', ''), @('A1', '={{1}}*(B1)', '3', 'A1 =3*(B1)'),
         @('A1', '=SUM(B1,{{1}})', '1,234', 'A1 =SUM(B1,1234)'), @('A1', '=SUM(B1,{{1}})', '1,2', ''), @('A1', '=B1*{{1}}', '1+C5', ''), @('A1', '=B{{1}}*2', '5', 'A1 =B5*2'), @('A1', '=B{{1}}*2', '-5', ''),
         @('A1', "='{{1}}'!B2", "4(a)&b's", "A1 ='4(a)&b''s'!B2"), @('A1', "='{{1}}'!B2", 'C:\x\[b.xlsx]S', ''), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'C:\in', "A1 ='C:\in\[b.xlsx]S'!B2"))) {
@@ -1478,6 +1480,9 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
         @('cmd /c ""C:\RPA\tool.bat" {{1}}"', 'C:\in\*.pdf', $true), @('cmd /c "C:\my tools\a {{1}}.bat"', 'x\..\..\evil', $false), @('report_{{1}}.bat', 'x\..\..\evil', $false), @('{{$f}}{{1}}.bat', '..\evil', $false), @('{{$f}}{{1}}.bat', 'a', $true),
         @('msedge --app=https://example.jp/{{1}}', 'list?id=5', $true), @('cmd /c start mailto:a@x.jp?subject={{1}}', 'OK?', $true), @('powershell -Command "Start-Process https://example.jp/{{1}}"', 'a?b=1', $true), @('C:\RPA\{{1}}', 'tool.bat /q', $true),
         @('C:\RPA\{{1}}\{{1}}.bat', 'http://\..\..\evil', $false), @('cmd /c "C:\RPA\report {{1}}.bat" a', 'x\..\..\evil', $false), @('cmd /c "C:\RPA\tool.bat {{1}}"', 'C:\in\*.pdf', $true),
+        @('cmd /c "C:\RPA\tool.bat" {{1}}', 'C:\a\..\in\*.pdf', $true), @('cmd /c "{{$f}}\tool.bat" {{1}}', 'C:\in\*.pdf', $true), @('powershell "C:\x.ps1" {{1}}', 'C:\in\*.pdf', $true), @('cmd /c "C:\T\conv.exe" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false),
+        @("powershell -Command `"`$s=`$p.Open('{{1}}',-1); `$s.SaveAs2('{{1}}',17)`"", 'C:\a\..\b.pptx', $true), @("powershell -Command `"`$p.Open('C:\RPA\{{1}}')`"", '..\b.pptx', $false), @("powershell -Command `"Remove-Item ('C:\RPA\'+'{{1}}')`"", '..\b', $false),
+        @('cmd /c copy C:\RPA\{{1}} C:\o.txt', 'a.txt+C:\private\b.txt', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt /private\b.txt', $false),
         @('cmd /c del C:\RPA\{{1}}', 'a.txt ..', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt //srv/s/b', $false),
         @('C:{{1}}.bat', '\other\evil', $false), @('cmd /c dir /s /b "{{$f}}\*{{1}}*" > C:\o.txt', 'a*2026', $true), @('notepad "{{$f}}{{1}}"', '*', $false),
         @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
@@ -1485,6 +1490,20 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: started ' + $t[0] + ' <- ' + $t[1])
 }
+
+# every RUN of the templates still starts: a full path where the whole argument is inserted, a plain name elsewhere
+$run = New-TestRun -Steps @(, @('RUN', 'x'))
+$run.Vars['w'] = 'C:\a\..\b (1)\c.txt'
+$run.Vars['n'] = 'a 1'
+$seen = 0
+foreach ($m in [regex]::Matches((Read-FujiUtf8File -Path (Join-Path $psRoot 'fujikyun_templates.json')), '"RUN",\s*("(?:[^"\\]|\\.)*")')) {
+    $text = [string](ConvertFrom-Json ('[' + $m.Groups[1].Value + ']'))[0]
+    if (-not $text.Contains('{{')) { continue }
+    $seen++
+    $text = [regex]::Replace([regex]::Replace($text, '(?<=(?<!\])["\x27])\{\{[^{}]+\}\}(?=["\x27\\])', '{{$$w}}'), '\{\{(?!\$w\})[^{}]+\}\}', '{{$$n}}')
+    Assert-True (-not (Test-FujiCommandEscape -Run $run -Text $text -Value (Expand-FujiRunText -Run $run -Text $text))) ('run: template step starts: ' + $text)
+}
+Assert-True ($seen -gt 30) 'run: template steps with values found'
 
 # attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
 $wide = [string][char]0xFF1B
