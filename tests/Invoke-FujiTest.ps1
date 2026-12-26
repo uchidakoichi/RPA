@@ -1380,7 +1380,8 @@ $wide = [string][char]0xFF1B
 foreach ($t in @(
         @('{{1}}@example.jp', '', 'yamada', 'yamada@example.jp / '), @('{{1}}', '{{2}}', @('a@x.jp;b@x.jp', 'c@x.jp, d@x.jp'), 'a@x.jp; b@x.jp / c@x.jp; d@x.jp'),
         @(('a@x.jp' + $wide + ' {{1}}, b@{{2}}'), '', @('c@x.jp', 'y.jp'), 'a@x.jp; c@x.jp; b@y.jp / '), @('a@x.jp', '{{1}}', ' ', 'a@x.jp / '),
-        @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', '<a@x.jp> / '),
+        @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', 'a@x.jp / '), @('{{1}} <{{2}}>', '', @('Yamada Taro', 'a@x.jp'), 'a@x.jp / '), @('{{1}} <{{2}}>; Sato <b@x.jp>', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp / '),
+        @('a@x.jp <b@x.jp>', '', 'z', 'a@x.jp; <b@x.jp> / '), @('{{1}} <{{2}}>', '', @('Yamada', 'a@x.jp;x@other.example'), ''),
         @('{{1}}@example.jp', '', 'x@other.example;yamada', ''), @('{{1}}@example.jp', '', ('x@other.example' + $wide + 'yamada'), ''), @('{{1}}@example.jp', '', 'x@other.example yamada', ''),
         @('{{1}}@example.jp', '', "x@other.example`nyamada", ''), @('{{1}}@example.jp', '', '<x@other.example>', ''), @('{{1}}@example.jp', '', '[SMTP:x@other.example]', ''),
         @('a@x.jp', '{{1}}@example.jp', 'x@other.example,yamada', ''), @('{{1}}{{2}}', '', @('', ''), ''), @('a@x.jp;{{1}}{{2}}', '{{1}}{{2}}', @('', ''), 'a@x.jp / '))) {
@@ -1428,6 +1429,47 @@ foreach ($t in @(@('srv', '\\srv\s\a.xlsx'), @('?\C:\master', ''), @('?', ''))) 
 $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\data\\report ","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@('2026'))
 Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a variable that ends with a space'
 Assert-Equal 'C:\data\report 2026.xlsx' $script:Fake.ExcelPath 'excel: the space stays in the name of the book'
+
+# EXCEL_WRITE: one cell, the formula the step says, never the app's own files
+foreach ($t in @(@('A{{1}}', 'v', '5', 'A5 v'), @('{{1}}', 'v', 'B2', 'B2 v'), @('A{{1}}', 'v', '2:D500', ''), @('A{{1}}', 'v', '2,D5', ''), @('{{1}}', 'v', 'A1:D500', ''), @('A1:B{{1}}', 'v', '2', 'A1:B2 v'),
+        @('A1', '=B1*{{1}}', '-1.5', 'A1 =B1*-1.5'), @('A1', '=SUM({{1}})', 'S2!B1:B5', 'A1 =SUM(S2!B1:B5)'), @('A1', '="N: "&"{{1}}"', 'a"&WEBSERVICE("h"', 'A1 ="N: "&"a""&WEBSERVICE(""h"""'),
+        @('A1', '=B1*{{1}}', 'WEBSERVICE("h")', ''), @('A1', '={{1}}', 'SUM(A2)', ''), @('A1', '="a"&{{1}}', '"b"', ''))) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"C:\\b.xlsx","sheet":"","cell":"' + $t[0] + '","value":"' + $t[1].Replace('"', '\"') + '"}'))) -Rows @(, [string[]]@($t[2]))
+    $want = 'done'
+    $call = 'EXCEL True ' + $t[3]
+    if ($t[3] -eq '') { $want = 'error'; $call = '' }
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('excel: ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
+    Assert-Equal $call (Get-FakeCall 'EXCEL') ('excel: written ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
+}
+$run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"SUM(A1:A3)","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"C:\\b.xlsx","sheet":"","cell":"A4","value":"={{$f}}"}'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a formula made in a variable'
+Assert-Equal 'EXCEL True A4 =SUM(A1:A3)' (Get-FakeCall 'EXCEL') 'excel: the formula of the variable is written'
+foreach ($own in @('fujikyun_runs.csv', '{{1}}')) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"' + $own + '","sheet":"","cell":"A1","value":"v"}'))) -Rows @(, [string[]]@('Fujikyun_edits.csv'))
+    Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('excel: the app''s own file is not changed: ' + $own)
+    Assert-Equal '' (Get-FakeCall 'EXCEL') ('excel: nothing written to the app''s own file: ' + $own)
+}
+
+# FILE_OP: a value leads to no other place and takes no more files
+foreach ($t in @(@('COPY', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', '{{3}}\\', @('C:\in', 'a.pdf', 'C:\out'), 'C:\in\a.pdf > C:\out\'), @('COPY', '{{1}}', 'C:\\out\\{{2}}\\', @('C:\in\*.pdf', '2026'), 'C:\in\*.pdf > C:\out\2026\'),
+        @('MOVE', 'C:\\in\\{{1}}_*.pdf', 'C:\\out\\', @('a'), 'C:\in\a_*.pdf > C:\out\'), @('MOVE', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('*'), ''), @('MOVE', '{{1}}\\{{2}}', 'C:\\out\\', @('C:\in', '?.pdf'), ''),
+        @('COPY', 'C:\\in\\a.pdf', '{{1}}.pdf', @('C:\master\ledger'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('\\srv\s\a'), ''), @('COPY', '{{1}}\\{{2}}', 'C:\\out\\', @('', 'private\a.pdf'), ''), @('COPY', 'C:\\in\\a.pdf', 'C:{{1}}.pdf', @('..\master\a'), ''))) {
+    $run = New-TestRun -Steps @(, @('FILE_OP', ('{"op":"' + $t[0] + '","src":"' + $t[1] + '","dest":"' + $t[2] + '","overwrite":"YES","var":""}'))) -Rows @(, [string[]](@($t[3]) + 'z'))
+    $want = 'done'
+    $call = 'FILE ' + $t[0] + ' ' + $t[4] + ' True'
+    if ($t[4] -eq '') { $want = 'error'; $call = '' }
+    $name = $t[1] + ' > ' + $t[2] + ' <- ' + ($t[3] -join '|')
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('file op: ' + $name)
+    Assert-Equal $call (Get-FakeCall 'FILE') ('file op: request ' + $name)
+}
+
+# RUN: a value after a part of a path stays in that folder; one that begins an argument is its own path
+foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x.txt', $true), @('notepad.exe "{{1}}"', 'C:\a\..\x.txt', $true), @('C:\RPA\..\t\{{1}}.bat', 'a..b', $true),
+        @('C:\RPA\{{1}}.bat', '..\x\y', $false), @('cmd /c mkdir "C:\RPA\{{1}}"', '..', $false), @('C:\RPA\{{1}}{{1}}\x.bat', '.', $false), @('C:\RPA\..\t\{{1}}.bat', '..\x', $false))) {
+    $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1]))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: started ' + $t[0] + ' <- ' + $t[1])
+}
 
 # attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
 $wide = [string][char]0xFF1B
@@ -1919,6 +1961,9 @@ foreach ($bad in @('..\fujikyun', 'C:\Windows\x', '\x', "a`r`nb")) {
     Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('table: an inserted path part is refused: ' + ($bad -replace '\s', ' '))
     Assert-Equal 0 $script:Fake.Saved.Count 'table: nothing saved for a refused path'
 }
+$run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"C:\\out\\{{1}}{{2}}.csv","var":""}')) -Rows @(, [string[]]@('.', '.\private\list'))
+Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'table: ".." put together from two values'
+Assert-Equal 0 $script:Fake.Saved.Count 'table: nothing saved for ".." from two values'
 $run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"{{1}}","var":""}')) -Rows @(, [string[]]@('fujikyun.ps1'))
 Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'table: only a .csv file is written'
 $run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"out\\{{1}}.csv","var":""}')) -Rows @(, [string[]]@('2026\list'))
