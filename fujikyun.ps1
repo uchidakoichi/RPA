@@ -5243,39 +5243,51 @@ function Invoke-FujiWatchRule {
 
 # RUN: whether a value inserted into the middle of a path ("C:\RPA\{{1}}.bat") leads out of the folder the step
 # writes, or takes more files. A value that is an argument of its own ("{{1}}", /LOG:{{1}}) is any path.
+# How each program reads its command line is not known here: only what the step writes right before the value counts.
 # -Value: the text with the values inserted.
 $script:FujiCommandClimb = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('(?<=[\\/:])\.\.+(?=[\\/\s"\x27]|$)', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+# The text before a quote that wraps a whole command (cmd /c "...", powershell -Command "..."): it quotes no argument
+$script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('(?:^|\s)(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
 function Test-FujiCommandEscape {
     param([hashtable]$Run, [string]$Text, [string]$Value)
     $quotes = '"'
-    if ($script:FujiPowerShellCommand.IsMatch($Value)) { $quotes = '"' + [char]0x27 }
+    $other = '[\s,;=]["\x27]?(\\|[A-Za-z]:|\.\.[\\/])'     # another path after a separator
+    if ($script:FujiPowerShellCommand.IsMatch($Value)) {
+        $quotes = '"' + [char]0x27
+        $other = '[\s,;=]["\x27]?([\\/]|[A-Za-z]:|\.\.[\\/])'
+    }
     $said = New-Object -TypeName System.Text.StringBuilder
-    $argument = ''     # what the step writes of this argument, up to here
+    $argument = ''     # this argument up to here
     $quote = ''        # the quote it is within
     $last = 0
     foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
-        $before = $Text.Substring($last, $m.Index - $last)
-        [void]$said.Append($before)
-        foreach ($ch in $before.ToCharArray()) {
-            $one = [string]$ch
-            if ($one -eq $quote) { $quote = ''; if ($one -ne '"') { $argument = '' } }
-            elseif ($quotes.Contains($one) -and $quote -ne [string][char]0x27) {
-                if ($one -ne '"') { $argument = '' }
-                $quote = $one
-            } elseif ($quote -eq '' -and [char]::IsWhiteSpace($ch)) { $argument = '' }
+        [void]$said.Append($Text.Substring($last, $m.Index - $last))
+        for ($i = $last; $i -lt $m.Index; $i++) {
+            $one = [string]$Text[$i]
+            if ($quote -ne '') {
+                if ($one -eq $quote) { $quote = '' } else { $argument += $one }
+            } elseif ($quotes.Contains($one)) {
+                # (cmd /c "C:\my tools\{{1}}.bat" is one quoted program)
+                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch '^(?:[A-Za-z]:|\\)[^"]*\.(?:bat|cmd|exe|com)"?\s*$') { $argument = '' } else { $quote = $one }
+            } elseif ([char]::IsWhiteSpace($Text[$i])) { $argument = '' }
             else { $argument += $one }
         }
-        $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
-        # no folder written yet; an option (/LOG: -o= out=); a web address
-        if ($argument -match '^[^\\/:]*$|^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|^(?!file:)[A-Za-z][A-Za-z0-9+.-]+://') { [void]$said.Append($inserted) }
-        else {
-            if ($inserted -match '[*?]') { return $true }
-            # without quotes a space begins another argument: not another path
-            if ($quote -eq '' -and $inserted -match '\s["\x27]?([\\/]|[A-Za-z]:|\.\.)') { return $true }
-            [void]$said.Append('x')
-        }
-        $argument += 'x'
         $last = $m.Index + $m.Length
+        $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
+        # an argument of its own; an option (/LOG: -o= out=); a web or mail address
+        if ($argument -match '^$|^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|(?:https?|ftp)://|mailto:') { [void]$said.Append($inserted) }
+        else {
+            [void]$said.Append('x')
+            if ($argument -match '\\|^[A-Za-z]:') {
+                # the root of the drive, or a server, where the step writes only "C:" or "\"
+                if ($argument -match '^(?:[A-Za-z]:|\\)$' -and $inserted -match '^\s*[\\/]') { return $true }
+                if ($inserted -match $other) { return $true }
+                # files the step does not ask for (it may write a wildcard in this name itself)
+                $name = [regex]::Match($argument, '[^\\/]*$').Value + [regex]::Match($Text.Substring($last), '^[^\\/"\s]*').Value
+                if ($inserted -match '[*?]' -and $name -notmatch '[*?]') { return $true }
+            }
+        }
+        $argument += $inserted
     }
     [void]$said.Append($Text.Substring($last))
     if ($script:FujiCommandClimb.Matches($Value).Count -gt $script:FujiCommandClimb.Matches($said.ToString()).Count) { return $true }
@@ -6134,7 +6146,8 @@ function Get-FujiStepPath {
         if ($after -eq '') { return @{ Path = $value; Unsafe = $false; Wild = $false } }
         if ($value -ne '' -and ((Test-FujiVariablePlaceholder -Run $Run -Text $first) -or $after -match '^[\\/]')) { $folder = $value; $rest = $after }
     }
-    $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)).Trim().Trim('"')
+    # (quotes and spaces in any order: they do not hide a root)
+    $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)) -replace '^[\s"]+|[\s"]+$', ''
     $written = $folder + $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
     $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
     $up = [regex]::Match($rest, ('(?s)^(.*)' + $climb))

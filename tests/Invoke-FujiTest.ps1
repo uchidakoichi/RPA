@@ -1455,7 +1455,7 @@ foreach ($own in @('fujikyun_runs.csv', '{{1}}')) {
 # FILE_OP: a value leads to no other place and takes no more files
 foreach ($t in @(@('COPY', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', '{{3}}\\', @('C:\in', 'a.pdf', 'C:\out'), 'C:\in\a.pdf > C:\out\'), @('COPY', '{{1}}', 'C:\\out\\{{2}}\\', @('C:\in\*.pdf', '2026'), 'C:\in\*.pdf > C:\out\2026\'),
         @('MOVE', 'C:\\in\\{{1}}_*.pdf', 'C:\\out\\', @('a'), 'C:\in\a_*.pdf > C:\out\'), @('MOVE', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('*'), ''), @('MOVE', '{{$b}}.pdf', 'C:\\out\\', @('C:\in\*'), ''), @('MOVE', '{{$b}}.pdf', 'C:\\out\\', @('C:\in\a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', 'C:\\out\\', @('C:\in', '?.pdf'), ''),
-        @('COPY', 'C:\\in\\a.pdf', '{{1}}.pdf', @('C:\master\ledger'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('\\srv\s\a'), ''), @('COPY', '{{1}}\\{{2}}', 'C:\\out\\', @('', 'private\a.pdf'), ''), @('COPY', 'C:\\in\\a.pdf', 'C:{{1}}.pdf', @('..\master\a'), ''))) {
+        @('COPY', 'C:\\in\\a.pdf', '{{1}}.pdf', @('C:\master\ledger'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('\\srv\s\a'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('" C:\master\a'), ''), @('COPY', '{{1}}\\{{2}}', 'C:\\out\\', @('', 'private\a.pdf'), ''), @('COPY', 'C:\\in\\a.pdf', 'C:{{1}}.pdf', @('..\master\a'), ''))) {
     $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"b","value":"{{1}}","mode":"TEXT"}'), @('FILE_OP', ('{"op":"' + $t[0] + '","src":"' + $t[1] + '","dest":"' + $t[2] + '","overwrite":"YES","var":""}'))) -Rows @(, [string[]](@($t[3]) + 'z'))
     $want = 'done'
     $call = 'FILE ' + $t[0] + ' ' + $t[4] + ' True'
@@ -1471,8 +1471,12 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
         @('"C:\RPA\report {{1}}.bat"', 'x\..\..\other\evil', $false), @('"C:\RPA\report {{1}}.bat"', '2026', $true), @('cmd /c robocopy "C:\a" "C:\b" /LOG:{{1}}', '..\log\a.txt', $true), @('cmd /c robocopy "C:\a" "C:\b" /LOG:"{{1}}"', 'C:\a\..\a.txt', $true),
         @('C:{{1}}.bat', '..\x', $false), @('C:\RPA\{{1}}\..\tool.bat', '.', $false), @('C:\RPA\{{1}}\..\tool.bat', 'a', $true), @('cmd /c del "C:\RPA\{{1}}"', '*', $false), @('cmd /c del {{1}}', 'C:\RPA\*', $true),
         @('cmd /c del C:\RPA\{{1}}', 'a.txt C:\private\b.txt', $false), @('notepad C:\RPA\{{1}}', 'a b.txt', $true), @('msedge https://example.jp/s?q={{1}}', 'a? /b', $true),
+        @('cmd /c "del C:\RPA\{{1}}"', 'a.txt C:\private\b.txt', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt,C:\private\b.txt', $false), @('cmd /c "cd /d C:\RPA && del {{1}}"', '*.tmp', $true),
+        @('cmd /c ""C:\RPA\tool.bat" {{1}}"', 'C:\in\*.pdf', $true), @('cmd /c "C:\my tools\a {{1}}.bat"', 'x\..\..\evil', $false), @('report_{{1}}.bat', 'x\..\..\evil', $false), @('{{$f}}{{1}}.bat', '..\evil', $false), @('{{$f}}{{1}}.bat', 'a', $true),
+        @('msedge --app=https://example.jp/{{1}}', 'list?id=5', $true), @('cmd /c start mailto:a@x.jp?subject={{1}}', 'OK?', $true), @('powershell -Command "Start-Process https://example.jp/{{1}}"', 'a?b=1', $true), @('C:\RPA\{{1}}', 'tool.bat /q', $true),
+        @('C:{{1}}.bat', '\other\evil', $false), @('cmd /c dir /s /b "{{$f}}\*{{1}}*" > C:\o.txt', 'a*2026', $true), @('notepad "{{$f}}{{1}}"', '*', $false),
         @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
-    $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1]))
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\RPA\\","mode":"TEXT"}'), @('RUN', $t[0])) -Rows @(, [string[]]@($t[1]))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: started ' + $t[0] + ' <- ' + $t[1])
 }
