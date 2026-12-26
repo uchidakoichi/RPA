@@ -1532,10 +1532,26 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
         @("powershell -Command `"Remove-Item (Join-Path 'C:\RPA' '.{{1}}')`"", '.\b', $false),
         @("powershell -Command `"Get-Item (Join-Path 'C:\RPA\a' '..\{{1}}')`"", 'b.txt', $true),
         @('C:\T\app.exe type=No_{{1}}', 'ok?', $true), @('msg * copy/move_{{1}}', 'ok?', $true), @('cmd /c "tools\run(1).bat" {{1}}', 'C:\in\*.pdf', $true),
+        @("powershell -Command `"Copy-Item '{{1}}' (Join-Path 'C:\out' (Split-Path '{{1}}' -Leaf))`"", 'C:\a\..\in\a.txt', $true),
+        @("powershell -Command `"Get-Item (Join-Path 'C:\out' ([IO.Path]::GetFileName('{{1}}')))`"", 'C:\in\a.txt', $true),
+        @("powershell -Command `"Get-Item (Join-Path 'C:\out' ((Get-Item '{{1}}').Name))`"", 'C:\in\a.txt', $true),
+        @("powershell -Command `"Remove-Item (Join-Path 'C:\RPA' ('{{1}}'))`"", '..\b', $false),
+        @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA',('{{1}}')))`"", 'C:\b.txt', $false),
+        @("powershell -Command `"Remove-Item (Join-Path C:\RPA .{{1}})`"", '.\b', $false),
+        @("powershell -Command `"Get-Item (Join-Path C:\RPA *_{{1}}.txt)`"", 'a*', $true),
+        @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}\b.txt'))`"", '', $false),
+        @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','\{{1}}'))`"", '\srv\share\x', $false),
+        @("powershell -Command `"`$d='C:/RPA/'; Remove-Item (`$d + '{{1}}')`"", '*', $false),
+        @("powershell -Command `"Write-Host (`$d + '{{1}}')`"", 'ok?', $true),
+        @("powershell -Command `"Remove-Item (Join-Path 'C:\RPA' '{{1}}\..\b.txt')`"", '.', $false),
+        @("powershell -Command `"Remove-Item (('C:\RPA','{{1}}') -join '\')`"", '..\b', $false),
+        @("powershell -Command `"Remove-Item ('out/' + '{{1}}')`"", '..\b', $false),
+        @("powershell -NoProfile `"Remove-Item (Join-Path `$env:TEMP '{{1}}')`"", '..\b', $false), @("powershell -NoProfile -ExecutionPolicy Bypass -File `"C:\my x\{{1}}.ps1`"", '..\b', $false),
+        @('cmd /c if exist r.txt del/q report_{{1}}', '*', $false), @('cmd /c @del/q report_{{1}}', '*', $false), @('cmd /c"del/q report_{{1}}"', '*', $false),
         @('cmd /c del/q report_{{1}}', '*', $false), @('cmd /c del/q report_{{1}}', '1.txt', $true),
         @('C:{{1}}.bat', '\other\evil', $false), @('cmd /c dir /s /b "{{$f}}\*{{1}}*" > C:\o.txt', 'a*2026', $true), @('notepad "{{$f}}{{1}}"', '*', $false),
         @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
-    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\RPA\\","mode":"TEXT"}'), @('RUN', $t[0])) -Rows @(, [string[]]@($t[1]))
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\RPA\\","mode":"TEXT"}'), @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: started ' + $t[0] + ' <- ' + $t[1])
 }
