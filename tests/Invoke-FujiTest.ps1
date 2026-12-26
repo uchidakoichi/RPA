@@ -1095,7 +1095,7 @@ function New-FakeIo {
         Waits = 0; StopAtWait = -1; ExcelValue = 'cell'; WaitAt = (New-Object -TypeName 'System.Collections.Generic.List[string]'); PauseAfterClip = $false; ClipSeq = 0; CopyLate = 0; PauseAfterCopy = $false; Elevated = @()
         FieldMode = 'SET'; FieldFails = 0; FieldValue = 'v1'; Table = @{ Header = @('h1', 'h2'); Rows = @(@('a', '=1+1'), @('b', 'c')) }
         AiReply = $null; AiThrow = ''; AiFocus = $false; AiReviewFails = $false; AiRecallValue = $null; AiRecallAsked = (New-Object -TypeName 'System.Collections.Generic.List[string]'); AiExampleList = @(); AiSpotValue = $false; AiSpotCalls = 0; AiRemembered = (New-Object -TypeName 'System.Collections.Generic.List[object]'); AiRememberFails = $false; AiBodies = (New-Object -TypeName 'System.Collections.Generic.List[object]'); AiReviews = (New-Object -TypeName 'System.Collections.Generic.List[object]'); AiPicks = (New-Object -TypeName 'System.Collections.Generic.List[object]')
-        Attached = ''; Saved = @{}; Secrets = @{}; Breaks = (New-Object -TypeName 'System.Collections.Generic.List[string]'); Front = @{ Title = 'Login - App'; Program = 'C:\App\app.exe' }; PasswordFocus = $true; FileFails = $false
+        Attached = ''; MailTo = ''; ExcelPath = ''; Saved = @{}; Secrets = @{}; Breaks = (New-Object -TypeName 'System.Collections.Generic.List[string]'); Front = @{ Title = 'Login - App'; Program = 'C:\App\app.exe' }; PasswordFocus = $true; FileFails = $false
     }
     return @{
         Log = { param($Message, $Level) $script:Fake.Logs.Add($Level + ' ' + $Message) }
@@ -1116,8 +1116,8 @@ function New-FakeIo {
         ClickName = { param($Name) $script:Fake.Calls.Add('NAME ' + $Name); return 'Invoke' }
         ClickImage = { param($Path) $script:Fake.Calls.Add('IMG ' + $Path); return @{ X = 5; Y = 6; Score = 0.95 } }
         Ocr = { param($Settings, $Find) $null = $Settings; $script:Fake.Calls.Add('OCR ' + $Find); return "read`n" }
-        Excel = { param($Request) $script:Fake.Calls.Add(('EXCEL {0} {1} {2}' -f $Request.Write, $Request.Cell, $Request.Value)); return $script:Fake.ExcelValue }
-        Outlook = { param($Mail) $script:Fake.Calls.Add('OUTLOOK ' + $Mail.Mode + ' ' + $Mail.To); $script:Fake.Attached = @($Mail.Attachments) -join '|'; return $Mail.Mode }
+        Excel = { param($Request) $script:Fake.Calls.Add(('EXCEL {0} {1} {2}' -f $Request.Write, $Request.Cell, $Request.Value)); $script:Fake.ExcelPath = $Request.Path; return $script:Fake.ExcelValue }
+        Outlook = { param($Mail) $script:Fake.Calls.Add('OUTLOOK ' + $Mail.Mode + ' ' + $Mail.To); $script:Fake.Attached = @($Mail.Attachments) -join '|'; $script:Fake.MailTo = $Mail.To + ' / ' + $Mail.Cc; return $Mail.Mode }
         OpenUrl = { param($Url) $script:Fake.Calls.Add('URL ' + $Url) }
         FileExists = { param($Path) return ($script:Fake.Files -contains $Path) }
         Now = { return [datetime]'2026-10-09 14:05:12' }
@@ -1375,6 +1375,60 @@ $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"SEND","to":"
 $script:Fake.Files = @('C:\a.pdf')
 [void](Invoke-FujiRun -Run $run)
 Assert-True ((Get-FakeCall 'OUTLOOK') -eq 'OUTLOOK SEND a@x.jp; b@x.jp' -and $run.ResultRows[0].Values[(Get-FujiText 'run.mailColumn')] -eq (Get-FujiText 'run.mailSentValue')) 'run: Outlook send, full-width separator'
+# addresses: a value inside an address adds no other one, a placeholder alone may be a list
+$wide = [string][char]0xFF1B
+foreach ($t in @(
+        @('{{1}}@example.jp', '', 'yamada', 'yamada@example.jp / '), @('{{1}}', '{{2}}', @('a@x.jp;b@x.jp', 'c@x.jp, d@x.jp'), 'a@x.jp; b@x.jp / c@x.jp; d@x.jp'),
+        @(('a@x.jp' + $wide + ' {{1}}, b@{{2}}'), '', @('c@x.jp', 'y.jp'), 'a@x.jp; c@x.jp; b@y.jp / '), @('a@x.jp', '{{1}}', ' ', 'a@x.jp / '),
+        @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', '<a@x.jp> / '),
+        @('{{1}}@example.jp', '', 'x@other.example;yamada', ''), @('{{1}}@example.jp', '', ('x@other.example' + $wide + 'yamada'), ''), @('{{1}}@example.jp', '', 'x@other.example yamada', ''),
+        @('{{1}}@example.jp', '', "x@other.example`nyamada", ''), @('{{1}}@example.jp', '', '<x@other.example>', ''), @('{{1}}@example.jp', '', '[SMTP:x@other.example]', ''),
+        @('a@x.jp', '{{1}}@example.jp', 'x@other.example,yamada', ''), @('{{1}}{{2}}', '', @('', ''), ''), @('a@x.jp;{{1}}{{2}}', '{{1}}{{2}}', @('', ''), 'a@x.jp / '))) {
+    $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"SEND","to":"' + $t[0] + '","cc":"' + $t[1] + '","subject":"s","body":"b","attach":""}'))) -Rows @(, [string[]](@($t[2]) + 'z'))
+    $want = 'done'
+    if ($t[3] -eq '') { $want = 'error' }
+    $name = $t[0] + ' / ' + $t[1] + ' <- ' + ($t[2] -join '|')
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('mail: addresses ' + $name)
+    Assert-Equal $t[3] $script:Fake.MailTo ('mail: sent to ' + $name)
+}
+$run = New-TestRun -Steps @(@('MAIL', '{"method":"OUTLOOK","mode":"SEND","to":"{{to list; all}}","cc":"","subject":"s","body":"b","attach":""}')) -Rows @(, [string[]]@('a@x.jp')) -Header @('to list; all')
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'mail: a heading with separators in it'
+Assert-Equal 'a@x.jp / ' $script:Fake.MailTo 'mail: sent to a heading with separators in it'
+
+# EXCEL_WRITE: an inserted value does not lead to another book; reading and a placeholder alone take any path
+foreach ($t in @(@('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', 'a', 'C:\out\a.xlsx'), @('EXCEL_WRITE', '{{1}}', '"C:\b\a.xlsx"', 'C:\b\a.xlsx'), @('EXCEL_WRITE', '{{1}}\\a.xlsx', 'C:\b', 'C:\b\a.xlsx'),
+        @('EXCEL_WRITE', '"C:\\out\\{{1}}.xlsx"', '2026\a', 'C:\out\2026\a.xlsx'), @('EXCEL_READ', 'C:\\out\\{{1}}.xlsx', '..\b\a', 'C:\out\..\b\a.xlsx'),
+        @('EXCEL_WRITE', '{{1}}\\a.xlsx', ' "C:\b" ', 'C:\b\a.xlsx'),
+        @('EXCEL_WRITE', '\\\\filesv{{1}}\\s\\a{{2}}.xlsx', @('', 'x'), '\\filesv\s\ax.xlsx'), @('EXCEL_WRITE', 'C:\\out\\r{{1}}\\..\\b{{2}}.xlsx', @('', 'x'), 'C:\out\r\..\bx.xlsx'), @('EXCEL_WRITE', 'C:\\out\\{{1}}\\..\\b{{2}}.xlsx', @('', 'x'), ''),
+        @('EXCEL_WRITE', '\\\\{{1}}\\s\\a.xlsx', 'srv', '\\srv\s\a.xlsx'), @('EXCEL_WRITE', '\\\\srv\\{{1}}.xlsx', 's\a', '\\srv\s\a.xlsx'), @('EXCEL_WRITE', '\\\\{{1}}.xlsx', '?\C:\master\ledger', ''),
+        @('EXCEL_WRITE', '\\\\{{1}}.xlsx', 'localhost\C$\master\ledger', ''), @('EXCEL_WRITE', '\\\\{{1}}\\C:\\a.xlsx', '?', ''), @('EXCEL_WRITE', 'C:{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', 'C:{{1}}.xlsx', 'a', 'C:a.xlsx'),
+        @('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', 'C:\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', '\\server\master\ledger', ''),
+        @('EXCEL_WRITE', 'C:{{1}}.xlsx', '\master\ledger', ''))) {
+    $run = New-TestRun -Steps @(@($t[0], ('{"path":"' + $t[1].Replace('"', '\"') + '","sheet":"","cell":"A1","value":"v","name":"n"}'))) -Rows @(, [string[]]@($t[2]))
+    $want = 'done'
+    if ($t[3] -eq '') { $want = 'error' }
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('excel: ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
+    Assert-Equal $t[3] $script:Fake.ExcelPath ('excel: book of ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
+}
+
+foreach ($v in @('\"C:\\out\\report\"', '\"C:\\out\\report\" \r\n', 'C:\\out\\report\r\n')) {
+    $run = New-TestRun -Steps @(@('SET_VAR', ('{"name":"f","value":"' + $v + '","mode":"TEXT"}')), @('MAIL', '{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"{{$f}}_{{1}}.pdf"}')) -Rows @(, [string[]]@('1'))
+    $script:Fake.Files = @('C:\out\report_1.pdf')
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('mail: a variable in quotes or with a line end: ' + $v)
+    Assert-Equal 'C:\out\report_1.pdf' $script:Fake.Attached ('mail: attached by a variable in quotes or with a line end: ' + $v)
+}
+foreach ($t in @(@('srv', '\\srv\s\a.xlsx'), @('?\C:\master', ''), @('?', ''))) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', '{"path":"\\\\{{a/b}}\\s\\a.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@($t[0])) -Header @('a/b')
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[1] $script:Fake.ExcelPath ('excel: a server named by a heading with a slash <- ' + $t[0])
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"\\\\","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}\\s\\a.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@($t[0]))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[1] $script:Fake.ExcelPath ('excel: a server after a variable that holds the slashes <- ' + $t[0])
+}
+$run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\data\\report ","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@('2026'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a variable that ends with a space'
+Assert-Equal 'C:\data\report 2026.xlsx' $script:Fake.ExcelPath 'excel: the space stays in the name of the book'
+
 # attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
 $wide = [string][char]0xFF1B
 foreach ($t in @(

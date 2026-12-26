@@ -1668,9 +1668,33 @@ function Invoke-FujiScreenshot {
     return (Get-FujiRunNext)
 }
 
+# -StepText: as in Split-FujiPathList
 function Split-FujiAddress {
-    param([AllowEmptyString()][string]$Text)
-    return , @([regex]::Split([string]$Text, '[;,\uFF1B\u3001\s]+') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    param([AllowEmptyString()][string]$Text, [switch]$StepText)
+    $separator = '[;,\uFF1B\u3001\s]+'
+    if ($StepText) { $separator += '(?![^{}]*\}\})' }
+    return , @([regex]::Split([string]$Text, $separator) | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+}
+
+# The addresses of a MAIL step, split before the values are inserted. A placeholder alone may be a list;
+# a value within an address ("{{1}}@example.jp") adds no other one: no separator, no <...> or [SMTP:...]
+$script:FujiAddressUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[;,\uFF1B\u3001\s<>()\[\]:"]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+function Get-FujiMailAddress {
+    param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
+    $list = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    foreach ($entry in (Split-FujiAddress $Text -StepText)) {
+        if ($entry -match '^\{\{[^{}]+\}\}$') {
+            foreach ($a in (Split-FujiAddress (Expand-FujiRunText -Run $Run -Text $entry))) { $list.Add($a) }
+        } else {
+            # spaces around the address are no separator; anything more than the step itself writes came from a value
+            $address = (Expand-FujiRunText -Run $Run -Text $entry).Trim()
+            $written = $script:FujiPlaceholder.Replace($entry, 'x')
+            if ($address -eq '') { continue }
+            if ($script:FujiAddressUnsafe.Matches($address).Count -gt $script:FujiAddressUnsafe.Matches($written).Count) { $unsafe.Add((Format-FujiShort $address 60)) } else { $list.Add($address) }
+        }
+    }
+    return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray() }
 }
 
 # -StepText: the text as written in the step, where a ";" inside {{...}} (a CSV heading) does not split
@@ -1681,46 +1705,64 @@ function Split-FujiPathList {
     return , @([regex]::Split([string]$Text, $separator) | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
 }
 
+# A path a step names, with the values inserted: @{ Path; Unsafe }. A placeholder alone is any path, and
+# one at the start may be where the path begins: "{{folder}}\a.pdf", or a variable as in "{{$base}}_1.pdf"
+# (not a CSV column: two columns could make up any path). Any other value only names a file: Unsafe when it
+# climbs out with ".." or is a drive, share or root.
+function Get-FujiStepPath {
+    param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
+    $climb = '(?<=^|[\\/]|^[A-Za-z]:)\s*\.\.[. ]*(?=[\\/]|$)'
+    $slash = '[\\/](?![^{}]*\}\})'   # not one inside {{...}} (a CSV heading may hold one)
+    $entry = ([string]$Text).Trim().Trim('"').Trim()
+    $folder = ''
+    $rest = $entry
+    if ($entry -match '^\{\{[^{}]+\}\}') {
+        $first = $Matches[0]
+        $value = (Expand-FujiRunText -Run $Run -Text $first).TrimStart().TrimStart('"')
+        $after = $entry.Substring($first.Length)
+        # (a space at its end is a part of the name in "{{$base}}2026.xlsx", a quote or line end is not)
+        if ($after -eq '' -or $after -match '^[\\/]' -or $value -match '"\s*$') { $value = $value.TrimEnd().TrimEnd('"') }
+        $value = $value.TrimEnd([char[]]@(13, 10))
+        if ($after -eq '') { return @{ Path = $value; Unsafe = $false } }
+        # (a CSV heading "$x" wins over the variable x)
+        $key = $first.Trim('{', '}').Trim()
+        $isVar = $key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0
+        if ($value -ne '' -and ($isVar -or $after -match '^[\\/]')) { $folder = $value; $rest = $after }
+    }
+    $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)).Trim().Trim('"')
+    $written = $folder + $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
+    $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
+    $up = [regex]::Match($rest, ('(?s)^(.*)' + $climb))
+    if ($up.Success) {
+        # "{{1}}\..": a part that names nothing would make the ".." take away a folder of the step
+        foreach ($part in [regex]::Split($up.Groups[1].Value, $slash)) { if ($part -match '\{\{' -and (Expand-FujiRunText -Run $Run -Text $part) -match '^[\s.\\/]*$') { $bad = $true } }
+    }
+    # a root the step does not write; "C:" alone is not yet the root of the drive
+    foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}', '^[A-Za-z]:[\\/]')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
+    # "\\{{1}}...": a value may be the name of the server, not a path of its own or a device ("\\?\", "\\.\")
+    $server = $null
+    if ($folder -eq '' -and $rest -match '^[\\/]{2}') { $server = [regex]::Split($rest.Substring(2), $slash)[0] }
+    elseif ($folder -match '^[\\/]{2}[^\\/]*$') { $server = $folder.Substring(2) + [regex]::Split($rest, $slash)[0] }
+    if ($server -match '\{\{' -and (Expand-FujiRunText -Run $Run -Text $server) -match '[\\/]|^\s*[?.]?\s*$') { $bad = $true }
+    # "{{folder}}\a.pdf" without a folder: not the root of the drive
+    if ($folder -eq '' -and $path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
+    return @{ Path = $path; Unsafe = $bad }
+}
+
 # The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
-# another file. A placeholder alone may be a full path or a list of them (what FILE_OP leaves in a
-# variable), and one at the start may be where the path begins: "{{folder}}\a.pdf", or a variable as in
-# "{{$base}}_1.pdf" (not a CSV column: two columns could make up any path). Any other value only names
-# a file: it does not climb out with ".." and is no drive, share or root.
+# another file, except in a placeholder alone (the list FILE_OP leaves in a variable)
 function Get-FujiAttachment {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
     $paths = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
-    $climb = '(?<=^|[\\/])\s*\.\.[. ]*(?=[\\/]|$)'
     foreach ($entry in (Split-FujiPathList $Text -StepText)) {
-        $folder = ''
-        $rest = $entry
-        if ($entry -match '^\{\{[^{}]+\}\}') {
-            $first = $Matches[0]
-            $value = (Expand-FujiRunText -Run $Run -Text $first).Trim()
-            if ($first -eq $entry) {
-                foreach ($p in (Split-FujiPathList $value)) { $paths.Add($p) }
-                continue
-            }
-            $value = $value.Trim('"')
-            $after = $entry.Substring($first.Length)
-            # (a CSV heading "$x" wins over the variable x)
-            $key = $first.Trim('{', '}').Trim()
-            $isVar = $key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0
-            if ($value -ne '' -and ($isVar -or $after -match '^[\\/]')) { $folder = $value; $rest = $after }
+        if ($entry -match '^\{\{[^{}]+\}\}$') {
+            foreach ($p in (Split-FujiPathList (Expand-FujiRunText -Run $Run -Text $entry))) { $paths.Add($p) }
+            continue
         }
-        $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)).Trim().Trim('"')
-        if ($path -eq '') { continue }
-        $written = $folder + $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
-        $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
-        $up = [regex]::Match($rest, ('(?s)^(.*)' + $climb))
-        if ($up.Success) {
-            # "{{1}}\..": a value that names nothing would make the ".." take away a folder of the step
-            foreach ($m in $script:FujiPlaceholder.Matches($up.Groups[1].Value)) { if ((Expand-FujiRunText -Run $Run -Text $m.Value) -match '^[\s.\\/]*$') { $bad = $true } }
-        }
-        foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
-        # "{{folder}}\a.pdf" without a folder: not the root of the drive
-        if ($folder -eq '' -and $path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
-        if ($bad) { $unsafe.Add($path) } else { $paths.Add($path) }
+        $r = Get-FujiStepPath -Run $Run -Text $entry
+        if ($r.Path -eq '') { continue }
+        if ($r.Unsafe) { $unsafe.Add($r.Path) } else { $paths.Add($r.Path) }
     }
     return @{ Paths = $paths.ToArray(); Unsafe = $unsafe.ToArray() }
 }
@@ -1731,14 +1773,18 @@ function Invoke-FujiMail {
     $method = [string]$Settings['method']
     if ($method -ne '' -and $method -ne 'OUTLOOK' -and $method -ne 'MAILTO') { return (Get-FujiRunError (Get-FujiText 'run.mailMethod' $method)) }
     $m = @{}
-    foreach ($k in @('to', 'cc', 'subject', 'body')) { $m[$k] = Expand-FujiRunText -Run $Run -Text $Settings[$k] }
+    foreach ($k in @('subject', 'body')) { $m[$k] = Expand-FujiRunText -Run $Run -Text $Settings[$k] }
     $files = Get-FujiAttachment -Run $Run -Text $Settings['attach']
     if ($files.Unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.attachUnsafe' ($files.Unsafe -join ([string][char]0x3001)))) }
     $attachments = $files.Paths
     foreach ($a in $attachments) { if (-not (& $Run.Io.FileExists $a)) { return (Get-FujiRunError (Get-FujiText 'run.attachMissing' $a)) } }
-    $to = Split-FujiAddress $m.to
+    $toList = Get-FujiMailAddress -Run $Run -Text $Settings['to']
+    $ccList = Get-FujiMailAddress -Run $Run -Text $Settings['cc']
+    $unsafe = @($toList.Unsafe) + @($ccList.Unsafe)
+    if ($unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.mailToUnsafe' ($unsafe -join ([string][char]0x3001)))) }
+    $to = $toList.List
     if ($to.Count -eq 0) { return (Get-FujiRunError (Get-FujiText 'run.mailNoTo')) }
-    $cc = Split-FujiAddress $m.cc
+    $cc = $ccList.List
     if ($Settings['method'] -eq 'MAILTO') {
         if ($attachments.Count -gt 0) { Write-FujiRunLog $Run (Get-FujiText 'run.mailtoNoAttach') 'warn' }
         $body = $m.body -replace '\r?\n', "`r`n"
@@ -1769,9 +1815,12 @@ function Invoke-FujiMail {
 function Invoke-FujiExcel {
     param([hashtable]$Run, [string]$Cmd, [System.Collections.IDictionary]$Settings)
     $write = $Cmd -eq 'EXCEL_WRITE'
+    # a book that is written: the one the step names, not another one an inserted value leads to
+    $book = Get-FujiStepPath -Run $Run -Text $Settings['path']
+    if ($write -and $book.Unsafe) { return (Get-FujiRunError (Get-FujiText 'run.excelPathUnsafe' $book.Path)) }
     $request = @{
         Write = $write
-        Path  = (Expand-FujiRunText -Run $Run -Text $Settings['path']).Trim().Trim('"')
+        Path  = $book.Path
         Sheet = (Expand-FujiRunText -Run $Run -Text $Settings['sheet'])
         Cell  = (Expand-FujiRunText -Run $Run -Text $Settings['cell']).Trim()
         Value = ''
