@@ -1095,7 +1095,7 @@ function New-FakeIo {
         Waits = 0; StopAtWait = -1; ExcelValue = 'cell'; WaitAt = (New-Object -TypeName 'System.Collections.Generic.List[string]'); PauseAfterClip = $false; ClipSeq = 0; CopyLate = 0; PauseAfterCopy = $false; Elevated = @()
         FieldMode = 'SET'; FieldFails = 0; FieldValue = 'v1'; Table = @{ Header = @('h1', 'h2'); Rows = @(@('a', '=1+1'), @('b', 'c')) }
         AiReply = $null; AiThrow = ''; AiFocus = $false; AiReviewFails = $false; AiRecallValue = $null; AiRecallAsked = (New-Object -TypeName 'System.Collections.Generic.List[string]'); AiExampleList = @(); AiSpotValue = $false; AiSpotCalls = 0; AiRemembered = (New-Object -TypeName 'System.Collections.Generic.List[object]'); AiRememberFails = $false; AiBodies = (New-Object -TypeName 'System.Collections.Generic.List[object]'); AiReviews = (New-Object -TypeName 'System.Collections.Generic.List[object]'); AiPicks = (New-Object -TypeName 'System.Collections.Generic.List[object]')
-        Saved = @{}; Secrets = @{}; Breaks = (New-Object -TypeName 'System.Collections.Generic.List[string]'); Front = @{ Title = 'Login - App'; Program = 'C:\App\app.exe' }; PasswordFocus = $true; FileFails = $false
+        Attached = ''; Saved = @{}; Secrets = @{}; Breaks = (New-Object -TypeName 'System.Collections.Generic.List[string]'); Front = @{ Title = 'Login - App'; Program = 'C:\App\app.exe' }; PasswordFocus = $true; FileFails = $false
     }
     return @{
         Log = { param($Message, $Level) $script:Fake.Logs.Add($Level + ' ' + $Message) }
@@ -1117,7 +1117,7 @@ function New-FakeIo {
         ClickImage = { param($Path) $script:Fake.Calls.Add('IMG ' + $Path); return @{ X = 5; Y = 6; Score = 0.95 } }
         Ocr = { param($Settings, $Find) $null = $Settings; $script:Fake.Calls.Add('OCR ' + $Find); return "read`n" }
         Excel = { param($Request) $script:Fake.Calls.Add(('EXCEL {0} {1} {2}' -f $Request.Write, $Request.Cell, $Request.Value)); return $script:Fake.ExcelValue }
-        Outlook = { param($Mail) $script:Fake.Calls.Add('OUTLOOK ' + $Mail.Mode + ' ' + $Mail.To); return $Mail.Mode }
+        Outlook = { param($Mail) $script:Fake.Calls.Add('OUTLOOK ' + $Mail.Mode + ' ' + $Mail.To); $script:Fake.Attached = @($Mail.Attachments) -join '|'; return $Mail.Mode }
         OpenUrl = { param($Url) $script:Fake.Calls.Add('URL ' + $Url) }
         FileExists = { param($Path) return ($script:Fake.Files -contains $Path) }
         Now = { return [datetime]'2026-10-09 14:05:12' }
@@ -1375,6 +1375,25 @@ $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"SEND","to":"
 $script:Fake.Files = @('C:\a.pdf')
 [void](Invoke-FujiRun -Run $run)
 Assert-True ((Get-FakeCall 'OUTLOOK') -eq 'OUTLOOK SEND a@x.jp; b@x.jp' -and $run.ResultRows[0].Values[(Get-FujiText 'run.mailColumn')] -eq (Get-FujiText 'run.mailSentValue')) 'run: Outlook send, full-width separator'
+# attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
+$wide = [string][char]0xFF1B
+foreach ($t in @(
+        @('C:\\out\\{{1}}.pdf', 'a', 'C:\out\a.pdf'), @('C:\\out\\{{1}}.pdf;C:\\b.pdf', 'sub\a', 'C:\out\sub\a.pdf|C:\b.pdf'),
+        @('C:\\out\\{{1}}.pdf', 'a;b', 'C:\out\a;b.pdf'), @('C:\\out\\{{1}}.pdf', 'a..b', 'C:\out\a..b.pdf'),
+        @('{{1}}', 'C:\x.pdf;C:\y.pdf', 'C:\x.pdf|C:\y.pdf'), @(('C:\\z.pdf' + $wide + ' {{1}}'), ('C:\x.pdf' + $wide + 'C:\y.pdf'), 'C:\z.pdf|C:\x.pdf|C:\y.pdf'),
+        @('{{1}}\\a.pdf', 'C:\out', 'C:\out\a.pdf'), @('{{1}}', '', ''))) {
+    $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"' + $t[0] + '"}'))) -Rows @(, [string[]]@($t[1]))
+    $script:Fake.Files = @($t[2].Split('|'))
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('mail: attachments ' + $t[0] + ' <- ' + $t[1])
+    Assert-Equal $t[2] $script:Fake.Attached ('mail: attached files ' + $t[0] + ' <- ' + $t[1])
+}
+foreach ($t in @(@('C:\\out\\{{1}}.pdf', 'a.pdf;C:\private\secret'), @('C:\\out\\{{1}}.pdf', ('a.pdf' + $wide + 'C:\private\secret')),
+        @('C:\\out\\{{1}}.pdf', '..\private\secret'), @('{{1}}.pdf', 'C:\private\secret'), @('{{1}}.pdf', '\private\secret'))) {
+    $run = New-TestRun -Steps @(@('MAIL', ('{"method":"OUTLOOK","mode":"DRAFT","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":"' + $t[0] + '"}'))) -Rows @(, [string[]]@($t[1]))
+    $script:Fake.Files = @('C:\out\a.pdf', 'C:\private\secret.pdf', 'C:\out\..\private\secret.pdf', '\private\secret.pdf')
+    Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('mail: refused attachment ' + $t[0] + ' <- ' + $t[1])
+    Assert-Equal '' (Get-FakeCall 'OUTLOOK') ('mail: nothing made for ' + $t[0] + ' <- ' + $t[1])
+}
 $run = New-TestRun -Steps @(@('MAIL', '{"method":"SMTP","mode":"SEND","to":"a@x.jp","cc":"","subject":"s","body":"b","attach":""}'))
 Assert-True ((Invoke-FujiRun -Run $run) -eq 'error' -and (Get-FakeCall 'OUTLOOK') -eq '') 'run: SMTP (dropped) stops the row, not sent through Outlook'
 $run = New-TestRun -Steps @(@('SCREENSHOT', '{"name":"Recv{{1}}","scope":"FULL"}'), @('CLICK_POS', ('{"x":"10","y":"' + [char]0xFF12 + [char]0xFF10 + '","kind":"DOUBLE"}')), @('CLICK_NAME', 'Save'),
@@ -1830,6 +1849,13 @@ Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'table: only a .csv file is writ
 $run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"out\\{{1}}.csv","var":""}')) -Rows @(, [string[]]@('2026\list'))
 Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'table: an inserted sub folder is fine'
 Assert-True ($script:Fake.Saved.ContainsKey((Join-Path 'D' 'out\2026\list.csv'))) 'table: saved under the macro folder'
+foreach ($own in @('fujikyun_runs.csv', 'FUJIKYUN_edits.csv', '.\\fujikyun_runs.csv', 'sub\\..\\fujikyun_runs.csv', '{{1}}.csv')) {
+    $run = New-TestRun -Steps @(@('TABLE_READ', ('{"name":"","path":"' + $own + '","var":""}'))) -Rows @(, [string[]]@('fujikyun_runs'))
+    Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('table: the app''s own file is not written over: ' + $own)
+    Assert-Equal 0 $script:Fake.Saved.Count ('table: nothing saved over the app''s own file: ' + $own)
+}
+$run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"out\\fujikyun_runs.csv","var":""}')) -Rows @(, [string[]]@('x'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'table: the same name in another folder is fine'
 Assert-True ((Test-FujiStepSetting -Cmd 'TABLE_READ' -Settings @{ name = ''; path = 'a.txt'; var = '' }) -ne '') 'TABLE_READ path must be a .csv'
 
 # passwords

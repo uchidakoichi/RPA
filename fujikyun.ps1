@@ -5975,14 +5975,40 @@ function Split-FujiPathList {
     return , @(([string]$Text).Split([char[]]@(';', [char]0xFF1B)) | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
 }
 
+# The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
+# another file. A placeholder alone may be a full path or a list of them (what FILE_OP leaves in a
+# variable). A value within a path only names a file: it does not climb out with ".." and is no
+# drive or root, except as the folder at the start ("{{folder}}\a.pdf").
+function Get-FujiAttachment {
+    param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
+    $paths = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $climb = '(^|[\\/])\s*\.\.[. ]*([\\/]|$)'
+    $root = '^([\\/]|[A-Za-z]:)'
+    foreach ($entry in (Split-FujiPathList $Text)) {
+        $path = (Expand-FujiRunText -Run $Run -Text $entry).Trim().Trim('"').Trim()
+        if ($entry -match '^\{\{[^{}]+\}\}$') {
+            foreach ($p in (Split-FujiPathList $path)) { $paths.Add($p) }
+            continue
+        }
+        if ($path -eq '') { continue }
+        $written = $script:FujiPlaceholder.Replace($entry, 'x')   # what the step itself says
+        $rooted = $path -match $root -and $written -notmatch $root -and $entry -notmatch '^\{\{[^{}]+\}\}[\\/]'
+        if ($rooted -or ($path -match $climb -and $written -notmatch $climb)) { $unsafe.Add($path) } else { $paths.Add($path) }
+    }
+    return @{ Paths = $paths.ToArray(); Unsafe = $unsafe.ToArray() }
+}
+
 function Invoke-FujiMail {
     param([hashtable]$Run, [System.Collections.IDictionary]$Settings)
     # Only Outlook and mailto: a step from the HTA set to SMTP must not be sent another way
     $method = [string]$Settings['method']
     if ($method -ne '' -and $method -ne 'OUTLOOK' -and $method -ne 'MAILTO') { return (Get-FujiRunError (Get-FujiText 'run.mailMethod' $method)) }
     $m = @{}
-    foreach ($k in @('to', 'cc', 'subject', 'body', 'attach')) { $m[$k] = Expand-FujiRunText -Run $Run -Text $Settings[$k] }
-    $attachments = Split-FujiPathList $m.attach
+    foreach ($k in @('to', 'cc', 'subject', 'body')) { $m[$k] = Expand-FujiRunText -Run $Run -Text $Settings[$k] }
+    $files = Get-FujiAttachment -Run $Run -Text $Settings['attach']
+    if ($files.Unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.attachUnsafe' ($files.Unsafe -join ([string][char]0x3001)))) }
+    $attachments = $files.Paths
     foreach ($a in $attachments) { if (-not (& $Run.Io.FileExists $a)) { return (Get-FujiRunError (Get-FujiText 'run.attachMissing' $a)) } }
     $to = Split-FujiAddress $m.to
     if ($to.Count -eq 0) { return (Get-FujiRunError (Get-FujiText 'run.mailNoTo')) }
@@ -6128,6 +6154,8 @@ function Invoke-FujiTableRead {
     if ($unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.tablePathUnsafe' ($unsafe -join ([string][char]0x3001)))) }
     if (-not $path.EndsWith('.csv', [System.StringComparison]::OrdinalIgnoreCase)) { return (Get-FujiRunError (Get-FujiText 'run.tablePathCsv' $path)) }
     if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $Run.Directory $path }
+    # the app's own CSV files (the records of the effect report) are never written over
+    if (Test-FujiAppFile -Path $path -AppDirectory $Run.Directory) { return (Get-FujiRunError (Get-FujiText 'run.fileProtected' $path)) }
     $request = @{ Name = ([string]$Settings['name']).Trim(); Window = $Run.ActiveTitle }
     Write-FujiRunLog $Run (Get-FujiText 'run.tableSearch')
     try { $table = & $Run.Io.ReadTable $request } catch [System.OperationCanceledException] { throw } catch { return (Get-FujiRunError (Get-FujiText 'run.tableFailed' $_.Exception.Message)) }
@@ -6529,7 +6557,7 @@ function Test-FujiWindowPlacementVisible {
 
 $script:FujiText = $null
 # Raised whenever fujikyun_ja.json gets texts the scripts need: an older file is reported at start
-$script:FujiTextVersion = 18
+$script:FujiTextVersion = 19
 
 # Reads a UTF-8 file strictly: bytes that are not UTF-8 (for example a file saved as Shift_JIS)
 # throw instead of turning into replacement characters. A UTF-8 BOM is accepted and dropped.
@@ -6898,7 +6926,7 @@ function Test-FujiWindowCondition {
 #  a changed fujikyun.ps1 is handed out, so users can tell which one they have.
 # ---------------------------------------------------------------------------------------------
 
-$script:FujiAppVersion = '2026.12.26'
+$script:FujiAppVersion = '2026.12.26.2'
 
 # ===== src/Vision.ps1 =====
 # ---------------------------------------------------------------------------------------------
