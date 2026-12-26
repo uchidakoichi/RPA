@@ -82,7 +82,7 @@ function Get-FujiMacroProblem {
                     if ($Columns -ge 0 -and $col -gt $Columns) { & $add $i 'warn' (Get-FujiText 'check.csvColumn' $col $Columns) }
                 }
                 { $_ -in @('EXCEL_READ', 'EXCEL_WRITE') } { Test-FujiCheckPath -Path $p['path'] -Folder $false -Index $i -Add $add -PathExists $PathExists }
-                'MAIL' { foreach ($a in (Split-FujiPathList ([string]$p['attach']))) { Test-FujiCheckPath -Path $a -Folder $false -Index $i -Add $add -PathExists $PathExists } }
+                'MAIL' { foreach ($a in (Split-FujiPathList ([string]$p['attach']) -StepText)) { Test-FujiCheckPath -Path $a -Folder $false -Index $i -Add $add -PathExists $PathExists } }
                 'FILE_OP' {
                     $src = ([string]$p['src']).Trim().Trim('"')
                     if ($src -and $src -notmatch '\{\{') {

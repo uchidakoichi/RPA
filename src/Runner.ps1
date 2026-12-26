@@ -1673,9 +1673,56 @@ function Split-FujiAddress {
     return , @([regex]::Split([string]$Text, '[;,\uFF1B\u3001\s]+') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 }
 
+# -StepText: the text as written in the step, where a ";" inside {{...}} (a CSV heading) does not split
 function Split-FujiPathList {
-    param([AllowEmptyString()][string]$Text)
-    return , @(([string]$Text).Split([char[]]@(';', [char]0xFF1B)) | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
+    param([AllowEmptyString()][string]$Text, [switch]$StepText)
+    $separator = '[;\uFF1B]'
+    if ($StepText) { $separator += '(?![^{}]*\}\})' }
+    return , @([regex]::Split([string]$Text, $separator) | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
+}
+
+# The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
+# another file. A placeholder alone may be a full path or a list of them (what FILE_OP leaves in a
+# variable), and one at the start may be where the path begins: "{{folder}}\a.pdf", or a variable as in
+# "{{$base}}_1.pdf" (not a CSV column: two columns could make up any path). Any other value only names
+# a file: it does not climb out with ".." and is no drive, share or root.
+function Get-FujiAttachment {
+    param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
+    $paths = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $climb = '(?<=^|[\\/])\s*\.\.[. ]*(?=[\\/]|$)'
+    foreach ($entry in (Split-FujiPathList $Text -StepText)) {
+        $folder = ''
+        $rest = $entry
+        if ($entry -match '^\{\{[^{}]+\}\}') {
+            $first = $Matches[0]
+            $value = (Expand-FujiRunText -Run $Run -Text $first).Trim()
+            if ($first -eq $entry) {
+                foreach ($p in (Split-FujiPathList $value)) { $paths.Add($p) }
+                continue
+            }
+            $value = $value.Trim('"')
+            $after = $entry.Substring($first.Length)
+            # (a CSV heading "$x" wins over the variable x)
+            $key = $first.Trim('{', '}').Trim()
+            $isVar = $key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0
+            if ($value -ne '' -and ($isVar -or $after -match '^[\\/]')) { $folder = $value; $rest = $after }
+        }
+        $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)).Trim().Trim('"')
+        if ($path -eq '') { continue }
+        $written = $folder + $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
+        $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
+        $up = [regex]::Match($rest, ('(?s)^(.*)' + $climb))
+        if ($up.Success) {
+            # "{{1}}\..": a value that names nothing would make the ".." take away a folder of the step
+            foreach ($m in $script:FujiPlaceholder.Matches($up.Groups[1].Value)) { if ((Expand-FujiRunText -Run $Run -Text $m.Value) -match '^[\s.\\/]*$') { $bad = $true } }
+        }
+        foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
+        # "{{folder}}\a.pdf" without a folder: not the root of the drive
+        if ($folder -eq '' -and $path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
+        if ($bad) { $unsafe.Add($path) } else { $paths.Add($path) }
+    }
+    return @{ Paths = $paths.ToArray(); Unsafe = $unsafe.ToArray() }
 }
 
 function Invoke-FujiMail {
@@ -1684,8 +1731,10 @@ function Invoke-FujiMail {
     $method = [string]$Settings['method']
     if ($method -ne '' -and $method -ne 'OUTLOOK' -and $method -ne 'MAILTO') { return (Get-FujiRunError (Get-FujiText 'run.mailMethod' $method)) }
     $m = @{}
-    foreach ($k in @('to', 'cc', 'subject', 'body', 'attach')) { $m[$k] = Expand-FujiRunText -Run $Run -Text $Settings[$k] }
-    $attachments = Split-FujiPathList $m.attach
+    foreach ($k in @('to', 'cc', 'subject', 'body')) { $m[$k] = Expand-FujiRunText -Run $Run -Text $Settings[$k] }
+    $files = Get-FujiAttachment -Run $Run -Text $Settings['attach']
+    if ($files.Unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.attachUnsafe' ($files.Unsafe -join ([string][char]0x3001)))) }
+    $attachments = $files.Paths
     foreach ($a in $attachments) { if (-not (& $Run.Io.FileExists $a)) { return (Get-FujiRunError (Get-FujiText 'run.attachMissing' $a)) } }
     $to = Split-FujiAddress $m.to
     if ($to.Count -eq 0) { return (Get-FujiRunError (Get-FujiText 'run.mailNoTo')) }
@@ -1831,6 +1880,8 @@ function Invoke-FujiTableRead {
     if ($unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.tablePathUnsafe' ($unsafe -join ([string][char]0x3001)))) }
     if (-not $path.EndsWith('.csv', [System.StringComparison]::OrdinalIgnoreCase)) { return (Get-FujiRunError (Get-FujiText 'run.tablePathCsv' $path)) }
     if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $Run.Directory $path }
+    # the app's own CSV files (the records of the effect report) are never written over
+    if (Test-FujiAppFile -Path $path -AppDirectory $Run.Directory) { return (Get-FujiRunError (Get-FujiText 'run.fileProtected' $path)) }
     $request = @{ Name = ([string]$Settings['name']).Trim(); Window = $Run.ActiveTitle }
     Write-FujiRunLog $Run (Get-FujiText 'run.tableSearch')
     try { $table = & $Run.Io.ReadTable $request } catch [System.OperationCanceledException] { throw } catch { return (Get-FujiRunError (Get-FujiText 'run.tableFailed' $_.Exception.Message)) }
