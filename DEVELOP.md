@@ -37,7 +37,7 @@ Windows PowerShell 5.1 ＋ Windows Forms で動く本体です。使う人向け
 | EXCEL_READ | path・cell | 読むだけなので制限しない |
 | FILE_OP | src・dest | `Get-FujiStepPath`。値の `*` `?` も止める。ふじキュン自身のファイルは触らない。RENAME の dest は名前だけ |
 | TABLE_READ | path | 値の `..` `:` 先頭の `\` を止め、`Get-FujiStepPath` でも確かめる。`.csv` だけ。ふじキュン自身のファイルには書かない |
-| RUN | path | 値の記号（`Get-FujiCommandUnsafePattern`）と、パスの途中に入る値の `..` `*` `?`・別のパスを止める（`Test-FujiCommandEscape`）。プログラムごとの引数の読み方までは追わない。単独の `{{1}}` は、空白で引数が増えることも含めて値のまま。引用符の無いパスに入る `a.txt b.txt` は、空白のある名前と見分けられないので通る（手順のパスは `"` で囲む）。PowerShell は `Join-Path`・`::Combine`・`+` ・`-join` でつなぐ値を括弧の入れ子まで追う（`Update-FujiCommandCall`）。変数に入れてからつなぐ形（`$n='{{1}}'; Join-Path $d $n`）と `-f` は追わない |
+| RUN | path | 値の記号（`Get-FujiCommandUnsafePattern`）と、パスの途中に入る値の `..` `*` `?`・別のパスを止める（`Test-FujiCommandEscape`）。プログラムごとの引数の読み方までは追わない。単独の `{{1}}` は、空白で引数が増えることも含めて値のまま。引用符の無いパスに入る `a.txt b.txt` は、空白のある名前と見分けられないので通る（手順のパスは `"` で囲む）。PowerShell は書き方を追わず、パスをつなぐ書き方（`Join-Path`・`::Combine`・`+`・`-join '\\'`・`-f` など。`$script:FujiCommandJoin`）が行のどこかにあれば、値の `.`・`..` を止める。その文で最初に書いた引数と、`GetFileName`・`Split-Path -Leaf` に渡す値は止めない（`Test-FujiCommandJoinEscape`）。`[0-9]` のような角括弧のワイルドカードは見ない（ファイル名によくあるため） |
 | SCREENSHOT | name | ファイル名に使えない文字を `_` にする（`Get-FujiSafeFileName`） |
 | TEXT・FIELD_SET | text | 文字として貼り付ける |
 | SWITCH・WAIT_FOR・WINDOW_CHECK・CLICK_TEXT | title・text | 探す文字として使う |
