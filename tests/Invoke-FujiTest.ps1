@@ -1257,6 +1257,20 @@ $run = New-TestRun -Steps @(@('WAIT_FOR', '{"title":"Later","key":"","timeout":"
 Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'run: wait-for timeout'
 Assert-Equal 3 @($script:Fake.Calls | Where-Object { $_ -eq 'ACT Later' }).Count 'run: wait-for polls once a second'
 
+# a skipped last row: a macro called in a "last row only" group comes back, and the rest of the group (and later groups) runs
+foreach ($end in @('', 'RETURN')) {
+    $partSteps = [System.Collections.Generic.List[object]]@([ordered]@{ cmd = 'KEY'; val = 'p1'; label = '' }, [ordered]@{ cmd = 'KEY'; val = 'p2'; label = '' }, [ordered]@{ cmd = 'KEY'; val = 'p3'; label = '' },
+        [ordered]@{ cmd = 'KEY'; val = 'p4'; label = '' }, [ordered]@{ cmd = 'KEY'; val = 'p5'; label = '' }, [ordered]@{ cmd = 'KEY'; val = 'p6'; label = '' })
+    if ($end) { $partSteps.Add([ordered]@{ cmd = $end; val = ''; label = '' }); $partSteps.Add([ordered]@{ cmd = 'KEY'; val = 'never'; label = '' }) }
+    $part = [ordered]@{ id = 'part'; name = 'Part'; targetWindow = ''; steps = $partSteps }
+    $run = New-TestRun -Steps @(@('WINDOW_CHECK', '{"title":"Popup","key":"","mode":"SKIP"}'), @('GROUP_START', 'g1', @{ when = 'last' }), @('CALL_MACRO', '{"id":"part","name":"Part"}'), @('KEY', 'save'), @('GROUP_END', ''),
+        @('KEY', 'never'), @('GROUP_START', 'g2', @{ when = 'last' }), @('KEY', 'close'), @('GROUP_END', '')) -Other @($part)
+    $script:Fake.Windows = @('App', 'Popup')
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('run: skipped last row with a called macro finishes ' + $end)
+    Assert-Equal 'KEYS p1 | KEYS p2 | KEYS p3 | KEYS p4 | KEYS p5 | KEYS p6 | KEYS save | KEYS close' (Get-FakeCall 'KEYS') ('run: skipped last row goes on after a called macro ' + $end)
+    Assert-True ($run.SkippedRows -eq 1 -and $run.DoneRows -eq 0 -and $run.CallStack.Count -eq 0) ('run: skipped last row with a called macro is counted once ' + $end)
+}
+
 # called macros, RETURN, unbalanced or missing macro
 $sub = [ordered]@{ id = 'sub'; name = 'Sub'; targetWindow = ''; steps = [System.Collections.Generic.List[object]]@(
         [ordered]@{ cmd = 'KEY'; val = 'b1'; label = '' }, [ordered]@{ cmd = 'RETURN'; val = ''; label = '' }, [ordered]@{ cmd = 'KEY'; val = 'b2'; label = '' }) }

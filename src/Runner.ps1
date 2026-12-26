@@ -801,12 +801,13 @@ function Invoke-FujiRunRow {
             # "run only this": the chosen step (block) is done
             $Run.StepIndex = $Run.Steps.Count
         }
-        if ($Run.FinalOnly -and $Run.StepIndex -gt $Run.FinalGroupEnd) {
-            # Only "last row only" groups run for a skipped last row
+        if ($Run.FinalOnly -and $Run.CallStack.Count -eq 0 -and $Run.StepIndex -gt $Run.FinalGroupEnd) {
+            # Only "last row only" groups run for a skipped last row (FinalGroupEnd is a step of the
+            # macro itself: a macro called from the group runs to its own end)
             $g = Find-FujiFinalGroup -Steps $Run.Steps -From $Run.StepIndex -SkipFirstOnly ($Run.RowPos -ne 0)
             if ($g -ge 0) { $Run.StepIndex = $g; $Run.FinalGroupEnd = Find-FujiBlockEnd -Steps $Run.Steps -StartIndex $g } else { $Run.StepIndex = $Run.Steps.Count; $Run.FinalGroupEnd = -1 }
         }
-        if ($Run.StepIndex -ge $Run.Steps.Count -and -not $Run.FinalOnly -and (Exit-FujiCall -Run $Run)) {
+        if ($Run.StepIndex -ge $Run.Steps.Count -and (Exit-FujiCall -Run $Run)) {
             $Run.StepIndex++   # continue after the CALL_MACRO step
             Wait-FujiRun -Run $Run -Ms $Run.Interval
             continue
