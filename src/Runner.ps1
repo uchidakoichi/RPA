@@ -1687,7 +1687,8 @@ function Get-FujiMailAddress {
         if ($entry -match '^\{\{[^{}]+\}\}$') {
             foreach ($a in (Split-FujiAddress (Expand-FujiRunText -Run $Run -Text $entry))) { $list.Add($a) }
         } else {
-            $list.Add((Expand-FujiRunText -Run $Run -Text $entry -Unsafe $unsafe -UnsafePattern $script:FujiAddressUnsafe))
+            $address = Expand-FujiRunText -Run $Run -Text $entry -Unsafe $unsafe -UnsafePattern $script:FujiAddressUnsafe
+            if ($address.Trim() -ne '') { $list.Add($address) }
         }
     }
     return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray() }
