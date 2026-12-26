@@ -743,6 +743,7 @@ function Invoke-FujiExcelRequest {
     if ($s -match '^[0-9]+$') { $sheet = $wb.Worksheets.Item([int]$s) } else { $sheet = $wb.Worksheets.Item($s) }
     $range = $sheet.Range($Request.Cell)
     if ($Request.Write) {
+        if ($Request.Single -and $range.CountLarge -ne 1) { throw (Get-FujiText 'run.excelCellMany' $Request.Cell) }
         $range.Value2 = $Request.Value
         $wb.Save()
         return ''

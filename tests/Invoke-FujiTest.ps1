@@ -1433,7 +1433,9 @@ Assert-Equal 'C:\data\report 2026.xlsx' $script:Fake.ExcelPath 'excel: the space
 # EXCEL_WRITE: one cell, the formula the step says, never the app's own files
 foreach ($t in @(@('A{{1}}', 'v', '5', 'A5 v'), @('{{1}}', 'v', 'B2', 'B2 v'), @('A{{1}}', 'v', '2:D500', ''), @('A{{1}}', 'v', '2,D5', ''), @('{{1}}', 'v', 'A1:D500', ''), @('A1:B{{1}}', 'v', '2', 'A1:B2 v'),
         @('A1', '=B1*{{1}}', '-1.5', 'A1 =B1*-1.5'), @('A1', '=SUM({{1}})', 'S2!B1:B5', 'A1 =SUM(S2!B1:B5)'), @('A1', '="N: "&"{{1}}"', 'a"&WEBSERVICE("h"', 'A1 ="N: "&"a""&WEBSERVICE(""h"""'),
-        @('A1', '=B1*{{1}}', 'WEBSERVICE("h")', ''), @('A1', '={{1}}', 'SUM(A2)', ''), @('A1', '="a"&{{1}}', '"b"', ''))) {
+        @('A1', '=B1*{{1}}', 'WEBSERVICE("h")', ''), @('A1', '={{1}}', 'SUM(A2)', ''), @('A1', '="a"&{{1}}', '"b"', ''),
+        @('A1', '=SUM(B1,{{1}})', '1,234', 'A1 =SUM(B1,1234)'), @('A1', '=SUM(B1,{{1}})', '1,2', ''), @('A1', '=B1*{{1}}', '1+C5', ''), @('A1', '=B{{1}}*2', '5', 'A1 =B5*2'), @('A1', '=B{{1}}*2', '-5', ''),
+        @('A1', "='{{1}}'!B2", "4(a)&b's", "A1 ='4(a)&b''s'!B2"), @('A1', "='{{1}}'!B2", 'C:\x\[b.xlsx]S', ''), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'C:\in', "A1 ='C:\in\[b.xlsx]S'!B2"))) {
     $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"C:\\b.xlsx","sheet":"","cell":"' + $t[0] + '","value":"' + $t[1].Replace('"', '\"') + '"}'))) -Rows @(, [string[]]@($t[2]))
     $want = 'done'
     $call = 'EXCEL True ' + $t[3]
@@ -1452,9 +1454,9 @@ foreach ($own in @('fujikyun_runs.csv', '{{1}}')) {
 
 # FILE_OP: a value leads to no other place and takes no more files
 foreach ($t in @(@('COPY', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', '{{3}}\\', @('C:\in', 'a.pdf', 'C:\out'), 'C:\in\a.pdf > C:\out\'), @('COPY', '{{1}}', 'C:\\out\\{{2}}\\', @('C:\in\*.pdf', '2026'), 'C:\in\*.pdf > C:\out\2026\'),
-        @('MOVE', 'C:\\in\\{{1}}_*.pdf', 'C:\\out\\', @('a'), 'C:\in\a_*.pdf > C:\out\'), @('MOVE', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('*'), ''), @('MOVE', '{{1}}\\{{2}}', 'C:\\out\\', @('C:\in', '?.pdf'), ''),
+        @('MOVE', 'C:\\in\\{{1}}_*.pdf', 'C:\\out\\', @('a'), 'C:\in\a_*.pdf > C:\out\'), @('MOVE', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('*'), ''), @('MOVE', '{{$b}}.pdf', 'C:\\out\\', @('C:\in\*'), ''), @('MOVE', '{{$b}}.pdf', 'C:\\out\\', @('C:\in\a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', 'C:\\out\\', @('C:\in', '?.pdf'), ''),
         @('COPY', 'C:\\in\\a.pdf', '{{1}}.pdf', @('C:\master\ledger'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('\\srv\s\a'), ''), @('COPY', '{{1}}\\{{2}}', 'C:\\out\\', @('', 'private\a.pdf'), ''), @('COPY', 'C:\\in\\a.pdf', 'C:{{1}}.pdf', @('..\master\a'), ''))) {
-    $run = New-TestRun -Steps @(, @('FILE_OP', ('{"op":"' + $t[0] + '","src":"' + $t[1] + '","dest":"' + $t[2] + '","overwrite":"YES","var":""}'))) -Rows @(, [string[]](@($t[3]) + 'z'))
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"b","value":"{{1}}","mode":"TEXT"}'), @('FILE_OP', ('{"op":"' + $t[0] + '","src":"' + $t[1] + '","dest":"' + $t[2] + '","overwrite":"YES","var":""}'))) -Rows @(, [string[]](@($t[3]) + 'z'))
     $want = 'done'
     $call = 'FILE ' + $t[0] + ' ' + $t[4] + ' True'
     if ($t[4] -eq '') { $want = 'error'; $call = '' }
@@ -1465,7 +1467,11 @@ foreach ($t in @(@('COPY', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('a'), 'C:\in\a.pd
 
 # RUN: a value after a part of a path stays in that folder; one that begins an argument is its own path
 foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x.txt', $true), @('notepad.exe "{{1}}"', 'C:\a\..\x.txt', $true), @('C:\RPA\..\t\{{1}}.bat', 'a..b', $true),
-        @('C:\RPA\{{1}}.bat', '..\x\y', $false), @('cmd /c mkdir "C:\RPA\{{1}}"', '..', $false), @('C:\RPA\{{1}}{{1}}\x.bat', '.', $false), @('C:\RPA\..\t\{{1}}.bat', '..\x', $false))) {
+        @('C:\RPA\{{1}}.bat', '..\x\y', $false), @('cmd /c mkdir "C:\RPA\{{1}}"', '..', $false), @('C:\RPA\{{1}}{{1}}\x.bat', '.', $false), @('C:\RPA\..\t\{{1}}.bat', '..\x', $false),
+        @('"C:\RPA\report {{1}}.bat"', 'x\..\..\other\evil', $false), @('"C:\RPA\report {{1}}.bat"', '2026', $true), @('cmd /c robocopy "C:\a" "C:\b" /LOG:{{1}}', '..\log\a.txt', $true), @('cmd /c robocopy "C:\a" "C:\b" /LOG:"{{1}}"', 'C:\a\..\a.txt', $true),
+        @('C:{{1}}.bat', '..\x', $false), @('C:\RPA\{{1}}\..\tool.bat', '.', $false), @('C:\RPA\{{1}}\..\tool.bat', 'a', $true), @('cmd /c del "C:\RPA\{{1}}"', '*', $false), @('cmd /c del {{1}}', 'C:\RPA\*', $true),
+        @('cmd /c del C:\RPA\{{1}}', 'a.txt C:\private\b.txt', $false), @('notepad C:\RPA\{{1}}', 'a b.txt', $true), @('msedge https://example.jp/s?q={{1}}', 'a? /b', $true),
+        @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
     $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1]))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: started ' + $t[0] + ' <- ' + $t[1])

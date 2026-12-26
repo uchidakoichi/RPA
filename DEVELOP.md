@@ -31,13 +31,13 @@ Windows PowerShell 5.1 ＋ Windows Forms で動く本体です。使う人向け
 | MAIL | attach | 差し込む前に区切る。パスは `Get-FujiStepPath`（`..`・ドライブ・共有・ルートを止める） |
 | MAIL | subject・body | 文字として使う（mailto は URL 用に変換） |
 | EXCEL_WRITE | path | `Get-FujiStepPath`。ふじキュン自身のファイルには書かない |
-| EXCEL_WRITE | cell | 値で範囲・複数のセルにしない（差し込みだけの欄も） |
-| EXCEL_WRITE | value | 値から式を作らない。手順に書いた式の中では `Get-FujiFormula`（`={{$変数}}` だけは変数の式を書く） |
+| EXCEL_WRITE | cell | 値で範囲・複数のセルにしない（差し込みだけの欄も）。範囲の名前は書く前にセルの数で確かめる |
+| EXCEL_WRITE | value | 値から式を作らない。手順に書いた式の中では数値・セル番地・名前だけ（`Get-FujiFormula`。`={{$変数}}` だけは変数の式を書く） |
 | EXCEL_WRITE・EXCEL_READ | sheet | ブックの中のシートを選ぶだけ |
 | EXCEL_READ | path・cell | 読むだけなので制限しない |
 | FILE_OP | src・dest | `Get-FujiStepPath`。値の `*` `?` も止める。ふじキュン自身のファイルは触らない。RENAME の dest は名前だけ |
 | TABLE_READ | path | 値の `..` `:` 先頭の `\` を止め、`Get-FujiStepPath` でも確かめる。`.csv` だけ。ふじキュン自身のファイルには書かない |
-| RUN | path | 値の記号（`Get-FujiCommandUnsafePattern`）と、パスの途中の `..` を止める |
+| RUN | path | 値の記号（`Get-FujiCommandUnsafePattern`）と、パスの途中に入る値の `..` `*` `?`・別のパスを止める（`Test-FujiCommandEscape`）。引用符の無い単独の `{{1}}` に空白があると、引数が増えるのはそのまま |
 | SCREENSHOT | name | ファイル名に使えない文字を `_` にする（`Get-FujiSafeFileName`） |
 | TEXT・FIELD_SET | text | 文字として貼り付ける |
 | SWITCH・WAIT_FOR・WINDOW_CHECK・CLICK_TEXT | title・text | 探す文字として使う |
