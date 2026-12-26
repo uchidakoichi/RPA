@@ -5972,29 +5972,43 @@ function Split-FujiAddress {
 
 function Split-FujiPathList {
     param([AllowEmptyString()][string]$Text)
-    return , @(([string]$Text).Split([char[]]@(';', [char]0xFF1B)) | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
+    # not at a ";" inside {{...}} (a CSV heading may hold one)
+    return , @([regex]::Split([string]$Text, '[;\uFF1B](?![^{}]*\}\})') | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
 }
 
 # The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
 # another file. A placeholder alone may be a full path or a list of them (what FILE_OP leaves in a
-# variable). A value within a path only names a file: it does not climb out with ".." and is no
-# drive or root, except as the folder at the start ("{{folder}}\a.pdf").
+# variable), and one at the start may be the folder ("{{folder}}\a.pdf"). Any other value only names
+# a file: it does not climb out with ".." and is no drive, share or root.
 function Get-FujiAttachment {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
     $paths = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
-    $climb = '(^|[\\/])\s*\.\.[. ]*([\\/]|$)'
-    $root = '^([\\/]|[A-Za-z]:)'
+    $climb = '(?<=^|[\\/])\s*\.\.[. ]*(?=[\\/]|$)'
     foreach ($entry in (Split-FujiPathList $Text)) {
-        $path = (Expand-FujiRunText -Run $Run -Text $entry).Trim().Trim('"').Trim()
-        if ($entry -match '^\{\{[^{}]+\}\}$') {
-            foreach ($p in (Split-FujiPathList $path)) { $paths.Add($p) }
-            continue
+        $folder = ''
+        $rest = $entry
+        if ($entry -match '^\{\{[^{}]+\}\}') {
+            $first = $Matches[0]
+            $value = (Expand-FujiRunText -Run $Run -Text $first).Trim()
+            if ($first -eq $entry) {
+                foreach ($p in (Split-FujiPathList $value)) { $paths.Add($p) }
+                continue
+            }
+            $value = $value.Trim('"')
+            $after = $entry.Substring($first.Length)
+            if ($value -ne '' -and ($after -match '^[\\/]' -or $value -match '[\\/]$')) { $folder = $value; $rest = $after }
         }
-        if ($path -eq '') { continue }
-        $written = $script:FujiPlaceholder.Replace($entry, 'x')   # what the step itself says
-        $rooted = $path -match $root -and $written -notmatch $root -and $entry -notmatch '^\{\{[^{}]+\}\}[\\/]'
-        if ($rooted -or ($path -match $climb -and $written -notmatch $climb)) { $unsafe.Add($path) } else { $paths.Add($path) }
+        $path = (Expand-FujiRunText -Run $Run -Text $rest).Trim().Trim('"')
+        if ($folder -eq '' -and $path -eq '') { continue }
+        $written = $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
+        $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
+        if ($folder -eq '') {
+            foreach ($root in @('^([\\/]|[A-Za-z]:)', '^[\\/]{2}')) { if ($path -match $root -and $written -notmatch $root) { $bad = $true } }
+            # "{{folder}}\a.pdf" without a folder: not the root of the drive
+            if ($path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
+        }
+        if ($bad) { $unsafe.Add($folder + $path) } else { $paths.Add($folder + $path) }
     }
     return @{ Paths = $paths.ToArray(); Unsafe = $unsafe.ToArray() }
 }
