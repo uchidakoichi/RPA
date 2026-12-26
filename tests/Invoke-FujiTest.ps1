@@ -1380,6 +1380,7 @@ $wide = [string][char]0xFF1B
 foreach ($t in @(
         @('{{1}}@example.jp', '', 'yamada', 'yamada@example.jp / '), @('{{1}}', '{{2}}', @('a@x.jp;b@x.jp', 'c@x.jp, d@x.jp'), 'a@x.jp; b@x.jp / c@x.jp; d@x.jp'),
         @(('a@x.jp' + $wide + ' {{1}}, b@{{2}}'), '', @('c@x.jp', 'y.jp'), 'a@x.jp; c@x.jp; b@y.jp / '), @('a@x.jp', '{{1}}', ' ', 'a@x.jp / '),
+        @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', '<a@x.jp> / '),
         @('{{1}}@example.jp', '', 'x@other.example;yamada', ''), @('{{1}}@example.jp', '', ('x@other.example' + $wide + 'yamada'), ''), @('{{1}}@example.jp', '', 'x@other.example yamada', ''),
         @('{{1}}@example.jp', '', "x@other.example`nyamada", ''), @('{{1}}@example.jp', '', '<x@other.example>', ''), @('{{1}}@example.jp', '', '[SMTP:x@other.example]', ''),
         @('a@x.jp', '{{1}}@example.jp', 'x@other.example,yamada', ''), @('{{1}}{{2}}', '', @('', ''), ''), @('a@x.jp;{{1}}{{2}}', '{{1}}{{2}}', @('', ''), 'a@x.jp / '))) {
@@ -1397,6 +1398,7 @@ Assert-Equal 'a@x.jp / ' $script:Fake.MailTo 'mail: sent to a heading with separ
 # EXCEL_WRITE: an inserted value does not lead to another book; reading and a placeholder alone take any path
 foreach ($t in @(@('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', 'a', 'C:\out\a.xlsx'), @('EXCEL_WRITE', '{{1}}', '"C:\b\a.xlsx"', 'C:\b\a.xlsx'), @('EXCEL_WRITE', '{{1}}\\a.xlsx', 'C:\b', 'C:\b\a.xlsx'),
         @('EXCEL_WRITE', '"C:\\out\\{{1}}.xlsx"', '2026\a', 'C:\out\2026\a.xlsx'), @('EXCEL_READ', 'C:\\out\\{{1}}.xlsx', '..\b\a', 'C:\out\..\b\a.xlsx'),
+        @('EXCEL_WRITE', '{{1}}\\a.xlsx', ' "C:\b" ', 'C:\b\a.xlsx'),
         @('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', '..\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', 'C:\master\ledger', ''), @('EXCEL_WRITE', '{{1}}.xlsx', '\\server\master\ledger', ''),
         @('EXCEL_WRITE', 'C:{{1}}.xlsx', '\master\ledger', ''))) {
     $run = New-TestRun -Steps @(@($t[0], ('{"path":"' + $t[1].Replace('"', '\"') + '","sheet":"","cell":"A1","value":"v","name":"n"}'))) -Rows @(, [string[]]@($t[2]))
@@ -1405,6 +1407,10 @@ foreach ($t in @(@('EXCEL_WRITE', 'C:\\out\\{{1}}.xlsx', 'a', 'C:\out\a.xlsx'), 
     Assert-Equal $want (Invoke-FujiRun -Run $run) ('excel: ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
     Assert-Equal $t[3] $script:Fake.ExcelPath ('excel: book of ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
 }
+
+$run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\data\\report ","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@('2026'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a variable that ends with a space'
+Assert-Equal 'C:\data\report 2026.xlsx' $script:Fake.ExcelPath 'excel: the space stays in the name of the book'
 
 # attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
 $wide = [string][char]0xFF1B

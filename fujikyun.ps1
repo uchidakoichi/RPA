@@ -5984,8 +5984,11 @@ function Get-FujiMailAddress {
         if ($entry -match '^\{\{[^{}]+\}\}$') {
             foreach ($a in (Split-FujiAddress (Expand-FujiRunText -Run $Run -Text $entry))) { $list.Add($a) }
         } else {
-            $address = Expand-FujiRunText -Run $Run -Text $entry -Unsafe $unsafe -UnsafePattern $script:FujiAddressUnsafe
-            if ($address.Trim() -ne '') { $list.Add($address) }
+            # spaces around the address are no separator; anything more than the step itself writes came from a value
+            $address = (Expand-FujiRunText -Run $Run -Text $entry).Trim()
+            $written = $script:FujiPlaceholder.Replace($entry, 'x')
+            if ($address -eq '') { continue }
+            if ($script:FujiAddressUnsafe.Matches($address).Count -gt $script:FujiAddressUnsafe.Matches($written).Count) { $unsafe.Add((Format-FujiShort $address 60)) } else { $list.Add($address) }
         }
     }
     return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray() }
@@ -6011,9 +6014,11 @@ function Get-FujiStepPath {
     $rest = $entry
     if ($entry -match '^\{\{[^{}]+\}\}') {
         $first = $Matches[0]
-        $value = (Expand-FujiRunText -Run $Run -Text $first).Trim().Trim('"')
-        if ($first -eq $entry) { return @{ Path = $value; Unsafe = $false } }
+        $value = (Expand-FujiRunText -Run $Run -Text $first).TrimStart().TrimStart('"')
         $after = $entry.Substring($first.Length)
+        # (a space at its end is a part of the name in "{{$base}}2026.xlsx")
+        if ($after -eq '' -or $after -match '^[\\/]') { $value = $value.TrimEnd().TrimEnd('"') }
+        if ($after -eq '') { return @{ Path = $value; Unsafe = $false } }
         # (a CSV heading "$x" wins over the variable x)
         $key = $first.Trim('{', '}').Trim()
         $isVar = $key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0
