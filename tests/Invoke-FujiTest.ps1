@@ -1380,7 +1380,11 @@ $wide = [string][char]0xFF1B
 foreach ($t in @(
         @('{{1}}@example.jp', '', 'yamada', 'yamada@example.jp / '), @('{{1}}', '{{2}}', @('a@x.jp;b@x.jp', 'c@x.jp, d@x.jp'), 'a@x.jp; b@x.jp / c@x.jp; d@x.jp'),
         @(('a@x.jp' + $wide + ' {{1}}, b@{{2}}'), '', @('c@x.jp', 'y.jp'), 'a@x.jp; c@x.jp; b@y.jp / '), @('a@x.jp', '{{1}}', ' ', 'a@x.jp / '),
-        @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', '<a@x.jp> / '),
+        @('yamada@{{1}}', '{{1}}@y.jp', " x.jp `n", ''), @('yamada@{{1}}', '', "x.jp `n", 'yamada@x.jp / '), @('{{1}}@x.jp', '', ' yamada', 'yamada@x.jp / '), @('<{{1}}>', '', 'a@x.jp', 'a@x.jp / '), @('{{1}} <{{2}}>', '', @('Yamada Taro', 'a@x.jp'), 'a@x.jp / '), @('{{1}} <{{2}}>; Sato <b@x.jp>', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp / '),
+        @('b@x.jp', '{{1}} <{{2}}>', @('', ''), 'b@x.jp / '), @('{{1}} <{{2}}> Sato <b@x.jp> c@x.jp', '', @('x@other.example', 'a@x.jp'), 'a@x.jp; b@x.jp; c@x.jp / '),
+        @('b@x.jp', '{{1}}-sama <{{2}}>; <{{2}}>', @('', ''), 'b@x.jp / '), @('b@x.jp', 'Kacho <{{2}}>', @('', ''), ''),
+        @('{{1}} <{{2}}>; b@x.jp', '', @('Yamada', ' '), ''), @('b@x.jp', '{{1}} <{{2}}>', @('Yamada', ''), ''),
+        @('a@x.jp <b@x.jp>', '', 'z', 'a@x.jp; <b@x.jp> / '), @('{{1}} <{{2}}>', '', @('Yamada', 'a@x.jp;x@other.example'), ''),
         @('{{1}}@example.jp', '', 'x@other.example;yamada', ''), @('{{1}}@example.jp', '', ('x@other.example' + $wide + 'yamada'), ''), @('{{1}}@example.jp', '', 'x@other.example yamada', ''),
         @('{{1}}@example.jp', '', "x@other.example`nyamada", ''), @('{{1}}@example.jp', '', '<x@other.example>', ''), @('{{1}}@example.jp', '', '[SMTP:x@other.example]', ''),
         @('a@x.jp', '{{1}}@example.jp', 'x@other.example,yamada', ''), @('{{1}}{{2}}', '', @('', ''), ''), @('a@x.jp;{{1}}{{2}}', '{{1}}{{2}}', @('', ''), 'a@x.jp / '))) {
@@ -1428,6 +1432,95 @@ foreach ($t in @(@('srv', '\\srv\s\a.xlsx'), @('?\C:\master', ''), @('?', ''))) 
 $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\data\\report ","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"{{$f}}{{1}}.xlsx","sheet":"","cell":"A1","value":"v"}')) -Rows @(, [string[]]@('2026'))
 Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a variable that ends with a space'
 Assert-Equal 'C:\data\report 2026.xlsx' $script:Fake.ExcelPath 'excel: the space stays in the name of the book'
+
+# EXCEL_WRITE: one cell, the formula the step says, never the app's own files
+foreach ($t in @(@('A{{1}}', 'v', '5', 'A5 v'), @('{{1}}', 'v', 'B2', 'B2 v'), @('A{{1}}', 'v', '2:D500', ''), @('A{{1}}', 'v', '2,D5', ''), @('{{1}}', 'v', 'A1:D500', ''), @('A1:B{{1}}', 'v', '2', 'A1:B2 v'),
+        @('A1', '=B1*{{1}}', '-1.5', 'A1 =B1*-1.5'), @('A1', '=SUM({{1}})', 'S2!B1:B5', 'A1 =SUM(S2!B1:B5)'), @('A1', '="N: "&"{{1}}"', 'a"&WEBSERVICE("h"', 'A1 ="N: "&"a""&WEBSERVICE(""h"""'),
+        @('A1', '=B1*{{1}}', 'WEBSERVICE("h")', ''), @('A1', '={{1}}', 'SUM(A2)', ''), @('A1', '="a"&{{1}}', '"b"', ''),
+        @('A1', '=SUM(T[{{1}}])', '4(a) b', 'A1 =SUM(T[4(a) b])'), @('A1', '=SUM(T[{{1}}])', 'a])+SUM(T[b', ''), @('A1', "='{{1}}[b.xlsx]S'!B2", 'C:\in\', "A1 ='C:\in\[b.xlsx]S'!B2"),
+        @('A1', '=[{{1}}]S!A1', '\\srv\s\b.xlsx', ''), @('A1', '=[{{1}}]S!A1', 'b.xlsx', 'A1 =[b.xlsx]S!A1'), @('A1', '=SUM(T[{{1}}])', 'a/b', 'A1 =SUM(T[a/b])'), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'https://h/x', ''),
+        @('A1', '=SUM([{{1}}]Jan:Mar!A1)', '\\srv\s\b', ''), @('A1', '=[{{1}}]!Name', '\\srv\s\b', ''), @('A1', "='C:\\in\\{{1}}\\[b.xlsx]S'!B2", '..', ''),
+        @('A1', '={{1}}(B1)', 'WEBSERVICE', ''), @('A1', '={{1}}SERVICE (B1)', 'WEB', ''), @('A1', '={{1}}*(B1)', '3', 'A1 =3*(B1)'),
+        @('A1', '=SUM(B1,{{1}})', '1,234', 'A1 =SUM(B1,1234)'), @('A1', '=SUM(B1,{{1}})', '1,2', ''), @('A1', '=B1*{{1}}', '1+C5', ''), @('A1', '=B{{1}}*2', '5', 'A1 =B5*2'), @('A1', '=B{{1}}*2', '-5', ''),
+        @('A1', "='{{1}}'!B2", "4(a)&b's", "A1 ='4(a)&b''s'!B2"), @('A1', "='{{1}}'!B2", 'C:\x\[b.xlsx]S', ''), @('A1', "='{{1}}\\[b.xlsx]S'!B2", 'C:\in', "A1 ='C:\in\[b.xlsx]S'!B2"))) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"C:\\b.xlsx","sheet":"","cell":"' + $t[0] + '","value":"' + $t[1].Replace('"', '\"') + '"}'))) -Rows @(, [string[]]@($t[2]))
+    $want = 'done'
+    $call = 'EXCEL True ' + $t[3]
+    if ($t[3] -eq '') { $want = 'error'; $call = '' }
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('excel: ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
+    Assert-Equal $call (Get-FakeCall 'EXCEL') ('excel: written ' + $t[0] + ' ' + $t[1] + ' <- ' + $t[2])
+}
+$run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"SUM(A1:A3)","mode":"TEXT"}'), @('EXCEL_WRITE', '{"path":"C:\\b.xlsx","sheet":"","cell":"A4","value":"={{$f}}"}'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'excel: a formula made in a variable'
+Assert-Equal 'EXCEL True A4 =SUM(A1:A3)' (Get-FakeCall 'EXCEL') 'excel: the formula of the variable is written'
+foreach ($own in @('fujikyun_runs.csv', '{{1}}')) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"' + $own + '","sheet":"","cell":"A1","value":"v"}'))) -Rows @(, [string[]]@('Fujikyun_edits.csv'))
+    Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('excel: the app''s own file is not changed: ' + $own)
+    Assert-Equal '' (Get-FakeCall 'EXCEL') ('excel: nothing written to the app''s own file: ' + $own)
+}
+
+foreach ($t in @(@('{{1}}', $true), @('S!{{1}}', $true), @('A1:B{{1}}', $false), @('B2', $false))) {
+    $run = New-TestRun -Steps @(@('EXCEL_WRITE', ('{"path":"C:\\b.xlsx","sheet":"","cell":"' + $t[0] + '","value":"v"}'))) -Rows @(, [string[]]@('5'))
+    $script:Fake.Single = $null
+    $run.Io.Excel = { param($Request) $script:Fake.Single = $Request.Single; '' }
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('excel: one cell or not ' + $t[0])
+    Assert-Equal $t[1] $script:Fake.Single ('excel: one cell asked for ' + $t[0])
+}
+
+# FILE_OP: a value leads to no other place and takes no more files
+foreach ($t in @(@('COPY', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', '{{3}}\\', @('C:\in', 'a.pdf', 'C:\out'), 'C:\in\a.pdf > C:\out\'), @('COPY', '{{1}}', 'C:\\out\\{{2}}\\', @('C:\in\*.pdf', '2026'), 'C:\in\*.pdf > C:\out\2026\'),
+        @('MOVE', 'C:\\in\\{{1}}_*.pdf', 'C:\\out\\', @('a'), 'C:\in\a_*.pdf > C:\out\'), @('MOVE', 'C:\\in\\{{1}}.pdf', 'C:\\out\\', @('*'), ''), @('MOVE', '{{$b}}.pdf', 'C:\\out\\', @('C:\in\*'), ''), @('MOVE', '{{$b}}.pdf', 'C:\\out\\', @('C:\in\a'), 'C:\in\a.pdf > C:\out\'), @('MOVE', '{{1}}\\{{2}}', 'C:\\out\\', @('C:\in', '?.pdf'), ''),
+        @('COPY', 'C:\\in\\a.pdf', '{{1}}.pdf', @('C:\master\ledger'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('\\srv\s\a'), ''), @('COPY', '{{1}}.pdf', 'C:\\out\\', @('" C:\master\a'), ''), @('COPY', '{{1}}\\{{2}}', 'C:\\out\\', @('', 'private\a.pdf'), ''), @('COPY', 'C:\\in\\a.pdf', 'C:{{1}}.pdf', @('..\master\a'), ''))) {
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"b","value":"{{1}}","mode":"TEXT"}'), @('FILE_OP', ('{"op":"' + $t[0] + '","src":"' + $t[1] + '","dest":"' + $t[2] + '","overwrite":"YES","var":""}'))) -Rows @(, [string[]](@($t[3]) + 'z'))
+    $want = 'done'
+    $call = 'FILE ' + $t[0] + ' ' + $t[4] + ' True'
+    if ($t[4] -eq '') { $want = 'error'; $call = '' }
+    $name = $t[1] + ' > ' + $t[2] + ' <- ' + ($t[3] -join '|')
+    Assert-Equal $want (Invoke-FujiRun -Run $run) ('file op: ' + $name)
+    Assert-Equal $call (Get-FakeCall 'FILE') ('file op: request ' + $name)
+}
+
+# RUN: a value after a part of a path stays in that folder; one that begins an argument is its own path
+foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x.txt', $true), @('notepad.exe "{{1}}"', 'C:\a\..\x.txt', $true), @('C:\RPA\..\t\{{1}}.bat', 'a..b', $true),
+        @('C:\RPA\{{1}}.bat', '..\x\y', $false), @('cmd /c mkdir "C:\RPA\{{1}}"', '..', $false), @('C:\RPA\{{1}}{{1}}\x.bat', '.', $false), @('C:\RPA\..\t\{{1}}.bat', '..\x', $false),
+        @('"C:\RPA\report {{1}}.bat"', 'x\..\..\other\evil', $false), @('"C:\RPA\report {{1}}.bat"', '2026', $true), @('cmd /c robocopy "C:\a" "C:\b" /LOG:{{1}}', '..\log\a.txt', $true), @('cmd /c robocopy "C:\a" "C:\b" /LOG:"{{1}}"', 'C:\a\..\a.txt', $true),
+        @('C:{{1}}.bat', '..\x', $false), @('C:\RPA\{{1}}\..\tool.bat', '.', $false), @('C:\RPA\{{1}}\..\tool.bat', 'a', $true), @('cmd /c del "C:\RPA\{{1}}"', '*', $false), @('cmd /c del {{1}}', 'C:\RPA\*', $true),
+        @('cmd /c del C:\RPA\{{1}}', 'a.txt C:\private\b.txt', $false), @('notepad C:\RPA\{{1}}', 'a b.txt', $true), @('msedge https://example.jp/s?q={{1}}', 'a? /b', $true),
+        @('cmd /c "del C:\RPA\{{1}}"', 'a.txt C:\private\b.txt', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt,C:\private\b.txt', $false), @('cmd /c "cd /d C:\RPA && del {{1}}"', '*.tmp', $true),
+        @('cmd /c ""C:\RPA\tool.bat" {{1}}"', 'C:\in\*.pdf', $true), @('cmd /c "C:\my tools\a {{1}}.bat"', 'x\..\..\evil', $false), @('report_{{1}}.bat', 'x\..\..\evil', $false), @('{{$f}}{{1}}.bat', '..\evil', $false), @('{{$f}}{{1}}.bat', 'a', $true),
+        @('msedge --app=https://example.jp/{{1}}', 'list?id=5', $true), @('cmd /c start mailto:a@x.jp?subject={{1}}', 'OK?', $true), @('powershell -Command "Start-Process https://example.jp/{{1}}"', 'a?b=1', $true), @('C:\RPA\{{1}}', 'tool.bat /q', $true),
+        @('C:\RPA\{{1}}\{{1}}.bat', 'http://\..\..\evil', $false), @('cmd /c "C:\RPA\report {{1}}.bat" a', 'x\..\..\evil', $false), @('cmd /c "C:\RPA\tool.bat {{1}}"', 'C:\in\*.pdf', $true),
+        @('cmd /c "C:\RPA\tool.bat" {{1}}', 'C:\a\..\in\*.pdf', $true), @('cmd /c "{{$f}}\tool.bat" {{1}}', 'C:\in\*.pdf', $true), @('powershell "C:\x.ps1" {{1}}', 'C:\in\*.pdf', $true), @('cmd /c "C:\T\conv.exe" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false),
+        @("powershell -Command `"`$s=`$p.Open('{{1}}',-1); `$s.SaveAs2('{{1}}',17)`"", 'C:\a\..\b.pptx', $true), @("powershell -Command `"`$p.Open('C:\RPA\{{1}}')`"", '..\b.pptx', $false), @("powershell -Command `"Remove-Item ('C:\RPA\'+'{{1}}')`"", '..\b', $false),
+        @('cmd /c copy C:\RPA\{{1}} C:\o.txt', 'a.txt+C:\private\b.txt', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt /private\b.txt', $false),
+        @('powershell -Command "Start-Process \"{{1}}\""', '\\srv\share\a.xlsx', $true), @('powershell -Command "Start-Process \"C:\RPA\{{1}}\""', 'a\..\..\b', $false),
+        @('cmd /c "C:\T\conv.vbs" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false), @('cmd /c "python.exe" "C:\out\report {{1}}.txt"', 'x\..\..\evil', $false), @('cmd /c "C:\T\conv.vbs" "{{1}}"', 'C:\in\*.pdf', $true),
+        @("powershell -Command `"Remove-Item ('C:\RPA\' + '{{1}}')`"", '..\b', $false), @("powershell -Command `"Remove-Item (Join-Path 'C:\RPA' '{{1}}')`"", '..\b', $false), @("powershell -Command `"Get-Item (Join-Path '{{1}}' 'b')`"", 'C:\a\..\c', $true),
+        @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", '..\b', $false), @("powershell -Command `"Copy-Item 'C:\RPA\a.txt' '{{1}}'`"", 'C:\a\..\b', $true),
+        @('cmd /c del report_{{1}}', '1.txt C:\private\b.txt', $false), @('cmd /c del report_{{1}}', '*', $false), @('powershell -Command "rm report_{{1}}"', '*', $false), @('powershell -Command "Set-Content report_{{1}} x"', '*', $false), @('xcopy.exe report_{{1}} out', '*', $false),
+        @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", 'C:\private\b.txt', $false), @("powershell -Command `"[IO.File]::Delete([IO.Path]::Combine('C:\RPA','{{1}}'))`"", 'b.txt', $true),
+        @('msg * No:_{{1}}', 'ok? A:b /c', $true), @('cmd /c echo No_{{1}},{{1}}>>C:\log.txt', 'ok? A:b', $true), @('msg.exe * "No {{1}}"', 'ok? /b', $true),
+        @('cmd /c del C:\RPA\{{1}}', 'a.txt ..', $false), @('cmd /c del C:\RPA\{{1}}', 'a.txt //srv/s/b', $false),
+        @('C:{{1}}.bat', '\other\evil', $false), @('cmd /c dir /s /b "{{$f}}\*{{1}}*" > C:\o.txt', 'a*2026', $true), @('notepad "{{$f}}{{1}}"', '*', $false),
+        @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
+    $run = New-TestRun -Steps @(@('SET_VAR', '{"name":"f","value":"C:\\RPA\\","mode":"TEXT"}'), @('RUN', $t[0])) -Rows @(, [string[]]@($t[1]))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: started ' + $t[0] + ' <- ' + $t[1])
+}
+
+# every RUN of the templates still starts: a full path where the whole argument is inserted, a plain name elsewhere
+$run = New-TestRun -Steps @(, @('RUN', 'x'))
+$run.Vars['w'] = 'C:\a\..\b (1)\c.txt'
+$run.Vars['n'] = 'a 1'
+$seen = 0
+foreach ($m in [regex]::Matches((Read-FujiUtf8File -Path (Join-Path $psRoot 'fujikyun_templates.json')), '"RUN",\s*("(?:[^"\\]|\\.)*")')) {
+    $text = [string](ConvertFrom-Json ('[' + $m.Groups[1].Value + ']'))[0]
+    if (-not $text.Contains('{{')) { continue }
+    $seen++
+    $text = [regex]::Replace([regex]::Replace($text, '(?<=(?<!\])["\x27])\{\{[^{}]+\}\}(?=["\x27\\])', '{{$$w}}'), '\{\{(?!\$w\})[^{}]+\}\}', '{{$$n}}')
+    Assert-True (-not (Test-FujiCommandEscape -Run $run -Text $text -Value (Expand-FujiRunText -Run $run -Text $text))) ('run: template step starts: ' + $text)
+}
+Assert-True ($seen -gt 30) 'run: template steps with values found'
 
 # attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
 $wide = [string][char]0xFF1B
@@ -1919,6 +2012,9 @@ foreach ($bad in @('..\fujikyun', 'C:\Windows\x', '\x', "a`r`nb")) {
     Assert-Equal 'error' (Invoke-FujiRun -Run $run) ('table: an inserted path part is refused: ' + ($bad -replace '\s', ' '))
     Assert-Equal 0 $script:Fake.Saved.Count 'table: nothing saved for a refused path'
 }
+$run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"C:\\out\\{{1}}{{2}}.csv","var":""}')) -Rows @(, [string[]]@('.', '.\private\list'))
+Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'table: ".." put together from two values'
+Assert-Equal 0 $script:Fake.Saved.Count 'table: nothing saved for ".." from two values'
 $run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"{{1}}","var":""}')) -Rows @(, [string[]]@('fujikyun.ps1'))
 Assert-Equal 'error' (Invoke-FujiRun -Run $run) 'table: only a .csv file is written'
 $run = New-TestRun -Steps @(@('TABLE_READ', '{"name":"","path":"out\\{{1}}.csv","var":""}')) -Rows @(, [string[]]@('2026\list'))

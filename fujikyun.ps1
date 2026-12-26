@@ -5241,6 +5241,82 @@ function Invoke-FujiWatchRule {
     return $null
 }
 
+# RUN: whether a value inserted into the middle of a path ("C:\RPA\{{1}}.bat") leads out of the folder the step
+# writes, or takes more files. A value that is an argument of its own ("{{1}}", /LOG:{{1}}) is any path.
+# How each program reads its command line is not known here: only what the step writes right before the value counts.
+# -Value: the text with the values inserted.
+$script:FujiCommandClimb = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('(?<=[\\/:])\.\.+(?=[\\/\s"\x27]|$)', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+# The text before a quote that wraps a whole command (cmd /c "...", powershell -Command "..."): it quotes no argument
+$script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('^(?=.*\b(?:cmd|powershell|pwsh)\b)(?:.*\s)?(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
+# ... unless it quotes the program only: "C:\my tools\{{1}}.bat", "C:\tool.bat" {{1}} (but not "C:\tool.bat {{1}}")
+$script:FujiCommandProgram = '^(?:[^"\s]+"|(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\{\{|(?:[A-Za-z]:|\\|\{\{)(?![^"]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\.[A-Za-z0-9]{1,5}")'
+# PowerShell: within the texts it puts together to one path (Join-Path 'C:\RPA' '{{1}}'), after the first one
+$script:FujiCommandJoin = '(?:\bJoin-Path\s|::(?:Combine|Join)\s*\()[^;|)]*[^\s;|)(\x27"]'
+function Test-FujiCommandEscape {
+    param([hashtable]$Run, [string]$Text, [string]$Value)
+    $quotes = '"'
+    $other = '[\s,;=+]["\x27]?(\\|//|/[^\s\\/]+[\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'     # another path after a separator
+    if ($script:FujiPowerShellCommand.IsMatch($Value)) {
+        $quotes = '"' + [char]0x27
+        $other = '[\s,;=+]["\x27]?([\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'
+    }
+    $said = New-Object -TypeName System.Text.StringBuilder
+    $argument = ''     # this argument up to here
+    $written = ''      # the same as the step writes it, with x for a value
+    $quote = ''        # the quote it is within
+    $last = 0
+    foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
+        [void]$said.Append($Text.Substring($last, $m.Index - $last))
+        for ($i = $last; $i -lt $m.Index; $i++) {
+            $one = [string]$Text[$i]
+            $power = $quotes.Length -gt 1
+            if ($power -and $one -eq '\' -and [string]$Text[$i + 1] -eq '"') { continue }     # \" is a quote
+            if ($quote -ne '') {
+                if ($one -eq $quote) { $quote = '' } else { $argument += $one; $written += $one }
+            } elseif ($quotes.Contains($one)) {
+                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch $script:FujiCommandProgram) { $argument = ''; $written = '' }
+                else {
+                    # .Open('{{1}}') of PowerShell: the quoted text is an argument of its own
+                    # (not the rest of a path: Join-Path, 'C:\RPA\','{{1}}')
+                    if ($power -and $i -gt 0 -and '(,=;'.Contains([string]$Text[$i - 1]) -and $argument -notmatch '[\\/],$' -and $Text.Substring(0, $i) -notmatch ($script:FujiCommandJoin + '[^;|)]*$')) { $argument = ''; $written = '' }
+                    $quote = $one
+                }
+            } elseif ([char]::IsWhiteSpace($Text[$i])) {
+                if (-not $power -or -not ($Text.Substring(0, $i) -match ('\+\s*$|' + $script:FujiCommandJoin + '[^;|)]*$') -or $Text.Substring($i) -match '^\s*\+')) { $argument = ''; $written = '' }
+            }
+            else { $argument += $one; $written += $one }
+        }
+        $last = $m.Index + $m.Length
+        $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
+        # an argument of its own; an option (/LOG: -o= out=); a web or mail address
+        if ($argument -eq '' -or $written -match '^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|^[^\\]*(?:(?:https?|ftp)://|mailto:)') { [void]$said.Append($inserted) }
+        else {
+            [void]$said.Append('x')
+            # [IO.Path]::Combine drops the parts before a full path
+            if ($Text.Substring(0, $m.Index) -match '::Combine\s*\([^;|)]*[^\s;|)(\x27"][^;|)]*$' -and $inserted -match '^\s*(?:[\\/]|[A-Za-z]:)') { return $true }
+            # a word without a "\" is a file name for a command that works on files, else it may be a sentence
+            if ($argument -match '\\|^[A-Za-z]:' -or ($written -notmatch '\s' -and $Text.Substring(0, $m.Index) -match '(?:^|[\s"&|(;])(?:(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace|rm|ri|cp|cpi|mv|mi|rni|sc|ac|clc|gc|cat)(?:\.exe)?|(?:Remove|Copy|Move|Rename|Clear|Set|Get)-Item|(?:Set|Add|Clear|Get)-Content|Out-File)\s')) {
+                # the root of the drive, or a server, where the step writes only "C:" or "\"
+                if ($argument -match '^(?:[A-Za-z]:|\\)$' -and $inserted -match '^\s*[\\/]') { return $true }
+                # (also 'C:\RPA\'+'{{1}}', where the ".." follows a quote)
+                if ($inserted -match $other -or $inserted -match '^\s*\.\.(?:[\\/]|\s*$)') { return $true }
+                # files the step does not ask for (it may write a wildcard in this name itself)
+                $name = [regex]::Match($argument, '[^\\/]*$').Value + [regex]::Match($Text.Substring($last), '^[^\\/"\s]*').Value
+                if ($inserted -match '[*?]' -and $name -notmatch '[*?]') { return $true }
+            }
+        }
+        $argument += $inserted
+        $written += 'x'
+    }
+    [void]$said.Append($Text.Substring($last))
+    if ($script:FujiCommandClimb.Matches($Value).Count -gt $script:FujiCommandClimb.Matches($said.ToString()).Count) { return $true }
+    # "{{1}}\..": a part that names nothing would make the ".." take away a folder of the step
+    foreach ($m in [regex]::Matches($Text, '(?<=[\\/])(?:[^\\/"\s{}]|\{\{[^{}]+\}\})+(?=[\\/](?:(?:[^"\s{}]|\{\{[^{}]+\}\})*[\\/])?\.\.(?:[\\/\s"\x27]|$))')) {
+        if ($m.Value.Contains('{{') -and (Expand-FujiRunText -Run $Run -Text $m.Value) -match '^\s*(\.?[\\/])*\.?\s*$') { return $true }
+    }
+    return $false
+}
+
 # One step; unexpected failures become errors (a stop always passes through)
 function Invoke-FujiRunStep {
     param([hashtable]$Run, [System.Collections.IDictionary]$Step)
@@ -5283,6 +5359,8 @@ function Invoke-FujiRunCommand {
         $unsafePattern = $script:FujiPowerShellUnsafe
         $val = Expand-FujiRunText -Run $Run -Text ([string]$Step.val) -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
     }
+    $climbs = $false
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text ([string]$Step.val) -Value $val)) { $climbs = $true; $unsafe.Add((Format-FujiShort $val 80)) }
     $p = ConvertFrom-FujiStepValue -Cmd $cmd -Value ([string]$Step.val)
     switch ($cmd) {
         'GROUP_START' {
@@ -5357,6 +5435,7 @@ function Invoke-FujiRunCommand {
             if ($unsafe.Count -gt 0) {
                 $whyKey = 'run.runUnsafe'
                 if ([object]::ReferenceEquals($unsafePattern, $script:FujiPowerShellUnsafe)) { $whyKey = 'run.runUnsafePs' }
+                if ($climbs) { $whyKey = 'run.runClimbs' }
                 $why = Get-FujiText $whyKey ($unsafe -join ([string][char]0x3001))
                 Write-FujiRunLog $Run ([string][char]0x26A0 + ' ' + $why) 'error'
                 Add-FujiErrorRow -Run $Run -Reason $why
@@ -5974,24 +6053,111 @@ function Split-FujiAddress {
 }
 
 # The addresses of a MAIL step, split before the values are inserted. A placeholder alone may be a list;
-# a value within an address ("{{1}}@example.jp") adds no other one: no separator, no <...> or [SMTP:...]
+# a value within an address ("{{1}}@example.jp") adds no other one: no separator, no <...> or [SMTP:...].
+# Of "name <address>" only the address is used: a name is never read as an address of its own.
 $script:FujiAddressUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[;,\uFF1B\u3001\s<>()\[\]:"]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 function Get-FujiMailAddress {
     param([hashtable]$Run, [AllowNull()][AllowEmptyString()][string]$Text)
     $list = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
-    foreach ($entry in (Split-FujiAddress $Text -StepText)) {
-        if ($entry -match '^\{\{[^{}]+\}\}$') {
-            foreach ($a in (Split-FujiAddress (Expand-FujiRunText -Run $Run -Text $entry))) { $list.Add($a) }
-        } else {
+    $blank = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    foreach ($part in [regex]::Split([string]$Text, '(?:[;,\uFF1B\u3001\r\n]|(?<=>)\s)(?![^{}]*\}\})')) {
+        $named = [regex]::Match($part, '^(?:\{\{[^{}]+\}\}|[^<>@{}])*<([^<>]*)>\s*$')
+        $entries = Split-FujiAddress $part -StepText
+        if ($named.Success) {
+            $entries = @($named.Groups[1].Value.Trim())
+            if ((Expand-FujiRunText -Run $Run -Text $entries[0]).Trim() -eq '') {
+                # a name without its address: the mail would go to the others only. No name either: nobody
+                # ("{{name}}-sama <{{mail}}>": the inserted values say whether there is a name)
+                $name = $part -replace '<[^<>]*>\s*$', ''
+                $values = @($script:FujiPlaceholder.Matches($name) | ForEach-Object { $_.Value })
+                if ($values.Count -gt 0) { $name = $values -join '' }
+                if (((Expand-FujiRunText -Run $Run -Text $name) -replace '[\s"]', '') -ne '') { $blank.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $part).Trim() 60)) }
+                continue
+            }
+        }
+        foreach ($entry in $entries) {
+            if (-not $named.Success -and $entry -match '^\{\{[^{}]+\}\}$') {
+                foreach ($a in (Split-FujiAddress (Expand-FujiRunText -Run $Run -Text $entry))) { $list.Add($a) }
+                continue
+            }
             # spaces around the address are no separator; anything more than the step itself writes came from a value
             $address = (Expand-FujiRunText -Run $Run -Text $entry).Trim()
-            $written = $script:FujiPlaceholder.Replace($entry, 'x')
             if ($address -eq '') { continue }
-            if ($script:FujiAddressUnsafe.Matches($address).Count -gt $script:FujiAddressUnsafe.Matches($written).Count) { $unsafe.Add((Format-FujiShort $address 60)) } else { $list.Add($address) }
+            if (Test-FujiInsertedMark -Text $address -Written $entry -Pattern $script:FujiAddressUnsafe) { $unsafe.Add((Format-FujiShort $address 60)) } else { $list.Add($address) }
         }
     }
-    return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray() }
+    return @{ List = $list.ToArray(); Unsafe = $unsafe.ToArray(); Blank = $blank.ToArray() }
+}
+
+# Whether the text with the values inserted holds more matches of the pattern than the step itself writes
+function Test-FujiInsertedMark {
+    param([AllowEmptyString()][string]$Text, [AllowEmptyString()][string]$Written, [System.Text.RegularExpressions.Regex]$Pattern)
+    return ($Pattern.Matches($Text).Count -gt $Pattern.Matches($script:FujiPlaceholder.Replace($Written, 'x')).Count)
+}
+
+# A formula typed in EXCEL_WRITE, with the values inserted: @{ Text; Unsafe }. Within "..." a value stays text
+# and within '...' a sheet name (its quotes are doubled); elsewhere it is a number, a cell or a name, so
+# it changes neither what the formula calls nor how it is calculated.
+# "={{$x}}" writes the formula the macro has put into the variable.
+$script:FujiFormulaNumber = '^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?$'
+$script:FujiFormulaName = '^(?:[\p{L}_][\p{L}\p{N}_.]*!)?[\p{L}_$][\p{L}\p{N}_.$]*(?::[\p{L}\p{N}_.$]+)?$'
+function Get-FujiFormula {
+    param([hashtable]$Run, [string]$Text)
+    $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $only = [regex]::Match($Text, '^\s*=\s*(\{\{[^{}]+\}\})\s*$')
+    if ($only.Success -and (Test-FujiVariablePlaceholder -Run $Run -Text $only.Groups[1].Value)) { return @{ Text = (Expand-FujiRunText -Run $Run -Text $Text); Unsafe = $unsafe.ToArray() } }
+    $sb = New-Object -TypeName System.Text.StringBuilder
+    $last = 0
+    $quote = ''
+    $depth = 0       # within [...]: a column of a table or a book
+    $escaped = $false
+    foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
+        $before = $Text.Substring($last, $m.Index - $last)
+        [void]$sb.Append($before)
+        foreach ($ch in $before.ToCharArray()) {
+            $one = [string]$ch
+            if ($depth -gt 0) {
+                if ($escaped) { $escaped = $false } elseif ($one -eq "'") { $escaped = $true } elseif ($one -eq '[') { $depth++ } elseif ($one -eq ']') { $depth-- }
+            } elseif ($quote -eq '' -and $one -eq '[') { $depth = 1 }
+            elseif ($one -eq $quote) { $quote = '' } elseif ($quote -eq '' -and ($one -eq '"' -or $one -eq "'")) { $quote = $one }
+        }
+        $value = Expand-FujiRunText -Run $Run -Text $m.Value
+        $next = $m.Index + $m.Length
+        if ($depth -gt 0) {
+            # "[book.xlsx]Sheet!A1" names a book, "Table[column]" a heading
+            $bad = '[\[\]#@\x27\r\n]'
+            if ($Text.Substring($next) -match '^[^\[\]]*\](?:[\p{L}\p{N}_.:]|\{\{[^{}]+\}\})*!') { $bad = '[\[\]\\/:*?\x27\r\n]' }
+            if ($value -match $bad) { $unsafe.Add((Format-FujiShort $value 40)) } }
+        elseif ($quote -eq '"') { $value = $value.Replace('"', '""') }
+        elseif ($quote -eq "'") {
+            # a sheet or book name; at the start and before a "\" or "[" it may be the folder of the book
+            $bad = '[\[\]\\/:*?\r\n]'
+            if ($before.EndsWith("'") -and $next -lt $Text.Length -and '\['.Contains([string]$Text[$next])) { $bad = '[\[\]*?\r\n]|^\s*[A-Za-z][A-Za-z0-9+.-]+:' }
+            if ($value -match $bad -or $value -match '^\s*\.+\s*$') { $unsafe.Add((Format-FujiShort $value 40)) }
+            $value = $value.Replace("'", "''")
+        } else {
+            $value = $value.Trim()
+            if ($value -match '^[+-]?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?%?$') { $value = $value.Replace(',', '') }
+            $number = $value
+            # a sign after a letter or a digit ("A{{1}}") would be a calculation
+            if ($m.Index -gt 0 -and [string]$Text[$m.Index - 1] -notmatch '[\p{L}\p{N}_.$})]') { $number = $value -replace '^[+-]', '' }
+            # before a "(" it would be the function the formula calls
+            $calls = $Text.Substring($next) -match '^(?:[\p{L}\p{N}_.]|\{\{[^{}]+\}\})*\s*\('
+            if ($value -ne '' -and ($calls -or ($number -notmatch $script:FujiFormulaNumber -and $value -notmatch $script:FujiFormulaName))) { $unsafe.Add((Format-FujiShort $value 40)) }
+        }
+        [void]$sb.Append($value)
+        $last = $next
+    }
+    [void]$sb.Append($Text.Substring($last))
+    return @{ Text = $sb.ToString(); Unsafe = $unsafe.ToArray() }
+}
+
+# "{{$x}}" that is the variable x (a CSV heading "$x" wins over it)
+function Test-FujiVariablePlaceholder {
+    param([hashtable]$Run, [string]$Text)
+    $key = $Text.Trim('{', '}').Trim()
+    return ($key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0)
 }
 
 # -StepText: the text as written in the step, where a ";" inside {{...}} (a CSV heading) does not split
@@ -6020,13 +6186,11 @@ function Get-FujiStepPath {
         # (a space at its end is a part of the name in "{{$base}}2026.xlsx", a quote or line end is not)
         if ($after -eq '' -or $after -match '^[\\/]' -or $value -match '"\s*$') { $value = $value.TrimEnd().TrimEnd('"') }
         $value = $value.TrimEnd([char[]]@(13, 10))
-        if ($after -eq '') { return @{ Path = $value; Unsafe = $false } }
-        # (a CSV heading "$x" wins over the variable x)
-        $key = $first.Trim('{', '}').Trim()
-        $isVar = $key.StartsWith('$') -and @($Run.Header | Where-Object { ([string]$_).Trim() -eq $key }).Count -eq 0
-        if ($value -ne '' -and ($isVar -or $after -match '^[\\/]')) { $folder = $value; $rest = $after }
+        if ($after -eq '') { return @{ Path = $value; Unsafe = $false; Wild = $false } }
+        if ($value -ne '' -and ((Test-FujiVariablePlaceholder -Run $Run -Text $first) -or $after -match '^[\\/]')) { $folder = $value; $rest = $after }
     }
-    $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)).Trim().Trim('"')
+    # (quotes and spaces in any order: they do not hide a root)
+    $path = ($folder + (Expand-FujiRunText -Run $Run -Text $rest)) -replace '^[\s"]+|[\s"]+$', ''
     $written = $folder + $script:FujiPlaceholder.Replace($rest, 'x')   # what the step itself says
     $bad = [regex]::Matches($path, $climb).Count -gt [regex]::Matches($written, $climb).Count
     $up = [regex]::Match($rest, ('(?s)^(.*)' + $climb))
@@ -6043,7 +6207,8 @@ function Get-FujiStepPath {
     if ($server -match '\{\{' -and (Expand-FujiRunText -Run $Run -Text $server) -match '[\\/]|^\s*[?.]?\s*$') { $bad = $true }
     # "{{folder}}\a.pdf" without a folder: not the root of the drive
     if ($folder -eq '' -and $path -match '^[\\/]' -and $entry -match '^\{\{') { $bad = $true }
-    return @{ Path = $path; Unsafe = $bad }
+    # Wild: a value brought a * or ? (FILE_OP would take every file it matches)
+    return @{ Path = $path; Unsafe = $bad; Wild = ([regex]::Matches($path, '[*?]').Count -gt [regex]::Matches($script:FujiPlaceholder.Replace($entry, 'x'), '[*?]').Count) }
 }
 
 # The attachments of a MAIL step, split before the values are inserted: a ";" in a value never adds
@@ -6078,6 +6243,8 @@ function Invoke-FujiMail {
     $toList = Get-FujiMailAddress -Run $Run -Text $Settings['to']
     $ccList = Get-FujiMailAddress -Run $Run -Text $Settings['cc']
     $unsafe = @($toList.Unsafe) + @($ccList.Unsafe)
+    $blank = @($toList.Blank) + @($ccList.Blank)
+    if ($blank.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.mailBlankAddress' ($blank -join ([string][char]0x3001)))) }
     if ($unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.mailToUnsafe' ($unsafe -join ([string][char]0x3001)))) }
     $to = $toList.List
     if ($to.Count -eq 0) { return (Get-FujiRunError (Get-FujiText 'run.mailNoTo')) }
@@ -6108,6 +6275,7 @@ function Invoke-FujiMail {
     return (Get-FujiRunNext 500)
 }
 
+$script:FujiCellUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[:,;!()\[\]\s\uFF1A\uFF0C]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 # Excel without a window: Io keeps one hidden Excel per run, books stay open until the run ends
 function Invoke-FujiExcel {
     param([hashtable]$Run, [string]$Cmd, [System.Collections.IDictionary]$Settings)
@@ -6123,12 +6291,27 @@ function Invoke-FujiExcel {
         Value = ''
     }
     if ($write) {
-        $request.Value = Expand-FujiRunText -Run $Run -Text $Settings['value']
+        # one cell as the step says: a value does not make it a range or a list of cells
+        if (Test-FujiInsertedMark -Text $request.Cell -Written ([string]$Settings['cell']).Trim() -Pattern $script:FujiCellUnsafe) { return (Get-FujiRunError (Get-FujiText 'run.excelCellUnsafe' (Format-FujiShort $request.Cell 40))) }
+        # (a value may also be the name of a range: the Io refuses more than one cell)
+        $request.Single = ([string]$Settings['cell']).Contains('{{') -and -not $script:FujiCellUnsafe.IsMatch(($script:FujiPlaceholder.Replace(([string]$Settings['cell']).Trim(), 'x') -replace '^.*!', ''))
         # Only a formula typed in the step itself is written as a formula: inserted text (CSV,
         # screen) that looks like one is written as text (Excel does not show the apostrophe)
-        if (-not ([string]$Settings['value']).Trim().StartsWith('=')) { $request.Value = ConvertTo-FujiSafeCsvValue $request.Value }
+        if (([string]$Settings['value']).Trim().StartsWith('=')) {
+            $formula = Get-FujiFormula -Run $Run -Text ([string]$Settings['value'])
+            if ($formula.Unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.excelFormulaUnsafe' ($formula.Unsafe -join ([string][char]0x3001)))) }
+            $request.Value = $formula.Text
+        } else {
+            $request.Value = ConvertTo-FujiSafeCsvValue (Expand-FujiRunText -Run $Run -Text $Settings['value'])
+        }
     }
     try {
+        if ($write -and $request.Path -ne '') {
+            # the app's own files (the records of the effect report) are never changed
+            $full = $request.Path
+            if (-not [System.IO.Path]::IsPathRooted($full)) { $full = Join-Path $Run.Directory $full }
+            if (Test-FujiAppFile -Path $full -AppDirectory $Run.Directory) { return (Get-FujiRunError (Get-FujiText 'run.fileProtected' $full)) }
+        }
         $text = [string](& $Run.Io.Excel $request)
     } catch [System.OperationCanceledException] {
         throw
@@ -6151,10 +6334,15 @@ function Invoke-FujiExcel {
 function Invoke-FujiFileOp {
     param([hashtable]$Run, [System.Collections.IDictionary]$Settings)
     $op = Get-FujiFileOpKind $Settings['op']
-    $src = (Expand-FujiRunText -Run $Run -Text $Settings['src']).Trim().Trim('"')
-    $dest = (Expand-FujiRunText -Run $Run -Text $Settings['dest']).Trim().Trim('"')
+    # the files the step names: an inserted value does not lead to another place or take more files
+    $from = Get-FujiStepPath -Run $Run -Text $Settings['src']
+    $src = $from.Path
+    if ($op -eq 'RENAME') { $to = @{ Path = (Expand-FujiRunText -Run $Run -Text $Settings['dest']).Trim().Trim('"'); Unsafe = $false } } else { $to = Get-FujiStepPath -Run $Run -Text $Settings['dest'] }
+    $dest = $to.Path
     $what = Get-FujiText ('label.fileOp' + $op)
     if ($src -eq '' -or $dest -eq '') { return (Get-FujiRunError (Get-FujiText 'run.fileEmpty' $what)) }
+    if ($from.Unsafe -or $from.Wild) { return (Get-FujiRunError (Get-FujiText 'run.filePathUnsafe' $src)) }
+    if ($to.Unsafe) { return (Get-FujiRunError (Get-FujiText 'run.filePathUnsafe' $dest)) }
     if ($op -eq 'RENAME' -and -not (Test-FujiPlainFileName $dest)) { return (Get-FujiRunError (Get-FujiText 'validate.fileNewNameOnly')) }
     if (-not [System.IO.Path]::IsPathRooted($src)) { $src = Join-Path $Run.Directory $src }
     if ($op -ne 'RENAME' -and -not [System.IO.Path]::IsPathRooted($dest)) { $dest = Join-Path $Run.Directory $dest }
@@ -6224,6 +6412,8 @@ function Invoke-FujiTableRead {
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $path = (Expand-FujiPlaceholder -Text $Settings['path'] -Context (Get-FujiRunContext $Run) -Unsafe $unsafe -UnsafePattern $script:FujiPathUnsafe).Trim().Trim('"')
     if ($unsafe.Count -gt 0) { return (Get-FujiRunError (Get-FujiText 'run.tablePathUnsafe' ($unsafe -join ([string][char]0x3001)))) }
+    # ".." or a root put together from two values
+    if ((Get-FujiStepPath -Run $Run -Text $Settings['path']).Unsafe) { return (Get-FujiRunError (Get-FujiText 'run.tablePathUnsafe' $path)) }
     if (-not $path.EndsWith('.csv', [System.StringComparison]::OrdinalIgnoreCase)) { return (Get-FujiRunError (Get-FujiText 'run.tablePathCsv' $path)) }
     if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $Run.Directory $path }
     # the app's own CSV files (the records of the effect report) are never written over
@@ -6629,7 +6819,7 @@ function Test-FujiWindowPlacementVisible {
 
 $script:FujiText = $null
 # Raised whenever fujikyun_ja.json gets texts the scripts need: an older file is reported at start
-$script:FujiTextVersion = 20
+$script:FujiTextVersion = 21
 
 # Reads a UTF-8 file strictly: bytes that are not UTF-8 (for example a file saved as Shift_JIS)
 # throw instead of turning into replacement characters. A UTF-8 BOM is accepted and dropped.
@@ -6998,7 +7188,7 @@ function Test-FujiWindowCondition {
 #  a changed fujikyun.ps1 is handed out, so users can tell which one they have.
 # ---------------------------------------------------------------------------------------------
 
-$script:FujiAppVersion = '2026.12.27'
+$script:FujiAppVersion = '2026.12.27.2'
 
 # ===== src/Vision.ps1 =====
 # ---------------------------------------------------------------------------------------------
@@ -11893,6 +12083,8 @@ function Invoke-FujiExcelRequest {
     if ($s -match '^[0-9]+$') { $sheet = $wb.Worksheets.Item([int]$s) } else { $sheet = $wb.Worksheets.Item($s) }
     $range = $sheet.Range($Request.Cell)
     if ($Request.Write) {
+        # (the name of a merged cell covers all of its cells)
+        if ($Request.Single -and $range.CountLarge -ne 1 -and $range.Address() -ne $range.Cells.Item(1, 1).MergeArea.Address()) { throw (Get-FujiText 'run.excelCellMany' $Request.Cell) }
         $range.Value2 = $Request.Value
         $wb.Save()
         return ''

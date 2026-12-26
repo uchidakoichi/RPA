@@ -743,6 +743,8 @@ function Invoke-FujiExcelRequest {
     if ($s -match '^[0-9]+$') { $sheet = $wb.Worksheets.Item([int]$s) } else { $sheet = $wb.Worksheets.Item($s) }
     $range = $sheet.Range($Request.Cell)
     if ($Request.Write) {
+        # (the name of a merged cell covers all of its cells)
+        if ($Request.Single -and $range.CountLarge -ne 1 -and $range.Address() -ne $range.Cells.Item(1, 1).MergeArea.Address()) { throw (Get-FujiText 'run.excelCellMany' $Request.Cell) }
         $range.Value2 = $Request.Value
         $wb.Save()
         return ''

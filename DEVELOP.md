@@ -21,6 +21,29 @@ Windows PowerShell 5.1 ＋ Windows Forms で動く本体です。使う人向け
 - 足したら `build/Build-FujiTemplateDoc.ps1`（見本CSV・テンプレート解説）、`tests/golden.json` のステップ表示、テストのテンプレート数、README のテンプレート数を直す。
 - 操作マニュアル・更新履歴・`fujikyun_ja.json` の版（新しい文言を足したとき）も忘れずに。
 
+### 差し込んだ値の扱い
+
+差し込める欄（`fujikyun_commands.json` の `placeholders`）と、値で対象が広がらないための決まりです。コマンドや欄を足したら、この表も直します。**手順に差し込みだけを書いた欄は、値をそのまま使う**のが共通の決まりです（一覧やフルパスを渡すため。例外は表に書く）。
+
+| コマンド | 欄 | 決まり |
+| --- | --- | --- |
+| MAIL | to・cc | 差し込む前に区切る。宛先の一部に入る値は、区切りや `<>` `[]` などがあれば止める。`名前 <アドレス>` はアドレスだけ使う（`Get-FujiMailAddress`） |
+| MAIL | attach | 差し込む前に区切る。パスは `Get-FujiStepPath`（`..`・ドライブ・共有・ルートを止める） |
+| MAIL | subject・body | 文字として使う（mailto は URL 用に変換） |
+| EXCEL_WRITE | path | `Get-FujiStepPath`。ふじキュン自身のファイルには書かない |
+| EXCEL_WRITE | cell | 値で範囲・複数のセルにしない（差し込みだけの欄も）。範囲の名前は書く前にセルの数で確かめる |
+| EXCEL_WRITE | value | 値から式を作らない。手順に書いた式の中では数値・セル番地・名前だけ（`Get-FujiFormula`。`={{$変数}}` だけは変数の式を書く） |
+| EXCEL_WRITE・EXCEL_READ | sheet | ブックの中のシートを選ぶだけ |
+| EXCEL_READ | path・cell | 読むだけなので制限しない |
+| FILE_OP | src・dest | `Get-FujiStepPath`。値の `*` `?` も止める。ふじキュン自身のファイルは触らない。RENAME の dest は名前だけ |
+| TABLE_READ | path | 値の `..` `:` 先頭の `\` を止め、`Get-FujiStepPath` でも確かめる。`.csv` だけ。ふじキュン自身のファイルには書かない |
+| RUN | path | 値の記号（`Get-FujiCommandUnsafePattern`）と、パスの途中に入る値の `..` `*` `?`・別のパスを止める（`Test-FujiCommandEscape`）。プログラムごとの引数の読み方までは追わない。単独の `{{1}}` は、空白で引数が増えることも含めて値のまま。引用符の無いパスに入る `a.txt b.txt` は、空白のある名前と見分けられないので通る（手順のパスは `"` で囲む）。PowerShell の `Join-Path (…) '{{1}}'` のような入れ子の括弧も追わない |
+| SCREENSHOT | name | ファイル名に使えない文字を `_` にする（`Get-FujiSafeFileName`） |
+| TEXT・FIELD_SET | text | 文字として貼り付ける |
+| SWITCH・WAIT_FOR・WINDOW_CHECK・CLICK_TEXT | title・text | 探す文字として使う |
+| CONFIRM・ASK・RECORD・SET_VAR・STR_OP・IF_START・LOOP_START | 各欄 | 表示・計算・比較だけ（CSV に書く値は `ConvertTo-FujiSafeCsvValue`） |
+| AI_CHOOSE・AI_EXTRACT | src・question・note | この PC の AI に渡す文。答えは選択肢・項目の形だけ受け取る |
+
 ### 文字コードの決まり
 
 Windows PowerShell 5.1 は、BOM のない .ps1 を ANSI（Shift_JIS）として読みます（[about_Character_Encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1)）。メモ帳に貼り付けて保存すると BOM なしの UTF-8 になるので、.ps1 の中に日本語があると文字化けして動きません。
