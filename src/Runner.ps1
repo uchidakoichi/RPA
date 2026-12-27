@@ -1149,17 +1149,8 @@ function Invoke-FujiRunCommand {
         if ($unsafe.Count -eq 0 -and $script:FujiForfilesUnsafe.Matches($all).Count -gt $script:FujiForfilesUnsafe.Matches($script:FujiPlaceholder.Replace($made, ' ')).Count) { $unsafe.Add((Format-FujiShort $all 80)) }
     }
     $keys = $false
-    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0) {
-        $done = New-Object -TypeName 'System.Collections.Generic.List[string]'
-        foreach ($part in @(Get-FujiSendKeyPart -Text $plain -Done $done)) {
-            # {{{1}}} with "+" is {+}, a plain character
-            foreach ($m in @([regex]::Matches($part, '(?<=\{)' + $script:FujiPlaceholder.ToString() + '(?=\})') | Sort-Object Index -Descending)) {
-                $one = Expand-FujiRunText -Run $Run -Text $m.Value
-                if ($one.Length -eq 1 -and -not $script:FujiSendKeyControl.IsMatch($one)) { $part = $part.Remove($m.Index, $m.Length) }
-            }
-            [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe)
-        }
-        foreach ($part in $done) { [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyControl) }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $script:FujiPlaceholder.Replace($plain, ' ') -match $script:FujiSendKeyCall) {
+        [void](Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe)
         $keys = $unsafe.Count -gt 0
     }
     $climbs = $false
