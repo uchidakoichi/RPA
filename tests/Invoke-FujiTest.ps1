@@ -1649,18 +1649,30 @@ Assert-Equal 'START powershell -Command "$x.Open(${env:FUJIKYUN_ARG_1},0); Copy-
 Assert-Equal ('ENV FUJIKYUN_ARG_1=' + $hard) (Get-FakeCall 'ENV FUJIKYUN_ARG_1') 'run arg: the value as it is'
 Assert-Equal 'ENV FUJIKYUN_ARG_2=w' (Get-FakeCall 'ENV FUJIKYUN_ARG_2') 'run arg: a variable'
 foreach ($t in @(@('C:\Z\{{ARG:1}}.zip', '..\b', $false), @('C:\Z\{{ARG:1}}.zip', '*', $false), @('C:\Z\{{ARG:1}}.zip', 'b (1)', $true), @('(''C:\Z\'' + {{ARG:1}} + ''.zip'')', '..\b', $false), @('(''C:\Z\'' + {{ARG:1}} + ''.zip'')', '*', $false),
-        @('(Join-Path $env:TEMP {{ARG:1}})', '..\b', $false), @('(Join-Path $env:TEMP {{ARG:1}})', "b'c", $true), @('([IO.Path]::Combine(''C:\Z'',{{ARG:1}}))', 'C:\b', $false), @('{{ARG:1}}', 'C:\a\..\b (1)\*', $true), @('\"C:\Z\{{ARG:1}}\"', '..\b', $false))) {
+        @('(Join-Path $env:TEMP {{ARG:1}})', '..\b', $false), @('(Join-Path $env:TEMP {{ARG:1}})', "b'c", $true), @('([IO.Path]::Combine(''C:\Z'',{{ARG:1}}))', 'C:\b', $false), @('{{ARG:1}}', 'C:\a\..\b (1)\*', $true), @('\"C:\Z\{{ARG:1}}\"', '..\b', $false),
+        @('C:\Z\a={{ARG:1}}', 'x\..\..\b', $false), @('\"C:\Z\a {{ARG:1}}\"', 'x\..\..\b', $false), @('-Path:{{ARG:1}}', 'C:\a\..\b', $true))) {
     $run = New-TestRun -Steps @(, @('RUN', ('powershell -NoProfile -Command "Remove-Item ' + $t[0] + '"'))) -Rows @(, [string[]]@($t[1], 'z'))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: started ' + $t[0] + ' <- ' + $t[1])
 }
 foreach ($t in @(@('cmd /c echo {{ARG:1}}', 'validate.runArgPlace'), @('powershell -File a.ps1 {{ARG:1}}', 'validate.runArgPlace'), @('powershell -File a.ps1 -c {{ARG:1}}', 'validate.runArgPlace'), @('powershell -Command "x ''{{ARG:1}}''"', 'validate.runArgQuote'),
         @('powershell -Command "x ''C:\a\{{ARG:1}}.zip''"', 'validate.runArgQuote'), @('powershell -Command "x {{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x {{ARG:1}}[0]"', 'validate.runArgJoin'), @('powershell -Command "x {{ARG:1}}.Replace(''a'',''b'')"', ''),
-        @('powershell -Command "x \"it''s {{ARG:1}}\""', ''), @('cmd /c powershell.exe -NoProfile -c x {{ARG:1}}', ''), @('powershell -Command "x ''a'' {{ARG:1}}"', ''), @('notepad.exe', ''))) {
+        @('powershell -Command "x \"it''s {{ARG:1}}\""', ''), @('cmd /c powershell.exe -NoProfile -c x {{ARG:1}}', ''), @('powershell -Command "x ''a'' {{ARG:1}}"', ''),
+        @('powershell -Command "cmd /c mkdir C:\Z\{{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "iex {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "& C:\a.bat {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "(New-Object -ComObject WScript.Shell).Run({{ARG:1}})"', 'validate.runArgShell'),
+        @('powershell -Command "(New-Object -ComObject WScript.Shell).CreateShortcut({{ARG:cmd}})"', ''), @('powershell -Command "x \"$(Split-Path -Leaf ''{{ARG:1}}'')\""', 'validate.runArgQuote'), @('powershell -Command "x \"$(Split-Path -Leaf {{ARG:1}}) it''s\" {{ARG:1}}"', ''),
+        @('powershell -Command "x -Path:{{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x C:\a={{ARG:1}}.zip"', ''), @('notepad.exe', ''))) {
     Assert-Equal $t[1] (Get-FujiCommandArgumentError $t[0]) ('run arg: check of ' + $t[0])
     $want = ''
     if ($t[1]) { $want = Get-FujiText $t[1]; Assert-True ($want.Contains('{{ARG:')) 'run arg: the text shows how to write it' }
     Assert-Equal $want ([string](Test-FujiStepSetting -Cmd 'RUN' -Settings @{ path = $t[0] })) ('run arg: setting ' + $t[0])
+}
+$run = New-TestRun -Steps @(, @('RUN', 'powershell -Command "if ({{ARG:1}} -eq ''''){ T \"a {{ARG:1}} b\" C:\Z\{{ARG:1}}.zip }"')) -Rows @(, [string[]]@('', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-Equal 'START powershell -Command "if ('''' -eq ''''){ T \"a ${env:FUJIKYUN_ARG_2} b\" C:\Z\${env:FUJIKYUN_ARG_3}.zip }"' (Get-FakeCall 'START') 'run arg: an empty value is an empty text'
+foreach ($t in @(@('a0x26calc', $false), @('0x2', $true))) {
+    $run = New-TestRun -Steps @(, @('RUN', 'forfiles /p C:\in /c "cmd /c move @path 0x22{{1}}0x22"')) -Rows @(, [string[]]@($t[0], 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[1] ((Get-FakeCall 'START') -ne '') ('run: forfiles <- ' + $t[0])
 }
 $run = New-TestRun -Steps @(, @('RUN', 'cmd /c echo {{ARG:1}}')) -Rows @(, [string[]]@('a', 'z'))
 [void](Invoke-FujiRun -Run $run)

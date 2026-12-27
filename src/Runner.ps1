@@ -1118,9 +1118,9 @@ function Invoke-FujiRunCommand {
             $why = Get-FujiCommandArgumentError $val
             if ($why) { return (Get-FujiRunError (Get-FujiText $why)) }
             $made = ConvertTo-FujiCommandArgument $val
-            $val = $made.Text
-            $plain = $made.Plain
             foreach ($name in @($made.Names.Keys)) { $handed[$name] = Expand-FujiRunText -Run $Run -Text $made.Names[$name] }
+            $plain = $made.Plain
+            $val = (ConvertTo-FujiCommandArgument $val -Empty @($handed.Keys | Where-Object { $handed[$_] -eq '' })).Text
         }
         $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $unsafePattern = Get-FujiCommandUnsafePattern -Command $val
@@ -1132,6 +1132,7 @@ function Invoke-FujiRunCommand {
         $unsafePattern = $script:FujiPowerShellUnsafe
         $val = Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
     }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $val -match '\bforfiles\b') { [void](Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiForfilesUnsafe) }
     $climbs = $false
     $shown = $val
     if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }
