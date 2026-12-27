@@ -5277,10 +5277,10 @@ function Test-FujiCommandJoinEscape {
         while ($open -match '\([^()]*\)') { $open = $open -replace '\([^()]*\)', '' }
         # a whole path as the first argument, or only the name taken from a path
         if (($before -match $script:FujiCommandFirst -or ($before -match '\s-(?:Literal)?Path[\s:]+\\?["\x27]?$' -and ($open -replace '\bJoin-Path\s+-Path[\s:]+\\?["\x27]?$', '') -notmatch '\bJoin-Path\b|::(?:Combine|Concat|Join)\b')) -and $after -match '^(?:\\?["\x27]|[\s,)]|$)') { continue }
-        if ($inserted -notmatch '(?:^|[\\/])\s*\.{1,2}\s*$' -and ($before -match '::GetFileName(?:WithoutExtension)?\s*\(\s*\\?["\x27]$' -or $before -match '\bSplit-Path\s+-Leaf\s+(?:-Path\s+)?\\?["\x27]$' -or ($before -match '\bSplit-Path\s+(?:-Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s+-Leaf\b'))) { continue }
+        if ($inserted -notmatch '(?:^|[\\/:])\s*\.{1,2}\s*$|[*?][^\\/]*$' -and ($before -match '::GetFileName(?:WithoutExtension)?\s*\(\s*\\?["\x27]$' -or $before -match '\bSplit-Path\s+-Leaf\s+(?:-Path\s+)?\\?["\x27]$' -or ($before -match '\bSplit-Path\s+(?:-Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s+-Leaf\b'))) { continue }
         if ($before -match '\(\s*Get-(?:Child)?Item\s+(?:-(?:Literal)?Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s*\)\.(?:Base)?Name\b') { continue }
         # "." too: two texts may make the ".."
-        if ($inserted -match '(?:^|[\\/])\s*\.\.?\s*(?:[\\/]|$)') { return $true }
+        if ($inserted -match '(?:^|[\\/:])\s*\.\.?\s*(?:[\\/]|$)') { return $true }
         $rest = [regex]::Match($after, '^[^\x27"\s,)]*').Value
         if ($inserted.Trim() -eq '' -and $rest -match '^[\\/]\.\.(?:[\\/]|$)') { return $true }
         # Combine drops the parts before a full path: a later part, within its brackets
@@ -5298,7 +5298,7 @@ function Test-FujiCommandJoinEscape {
         if ($inserted -match '[*?]' -and $inserted -notmatch '^\s*(?:[A-Za-z]:|\\\\[^\\/*?]+\\|(?:https?|ftp)://)' -and $Text -match $script:FujiFileCmdlet -and
             ($before + $m.Value + [regex]::Match($after, '^[^;|]*').Value) -match $script:FujiCommandJoined -and
             $before -notmatch '\b(?:Write-[A-Za-z]+|(?:Add|Set)-Content|Out-File|MessageBox)\b|-(?:Filter|Include|Exclude|c?(?:not)?like|c?(?:not)?match)\b[^;|()]*$|-[ci]?replace\s+\\?["\x27][^"\x27]*$' -and
-            $after -notmatch '^\\?["\x27]\)*\s*(?:-[ci]?replace\b|\.Replace\s*\()\s*\\?["\x27][^"\x27]*[*?]') {
+            $after -notmatch '^\\?["\x27]\)*\s*(?:-[ci]?replace\s*\\?["\x27][^"\x27]*(?:\\[*?]|\[[^\]"\x27]*[*?])|\.Replace\s*\(\s*\\?["\x27][*?]\\?["\x27])') {
             $name = [regex]::Match($before, '[^\\/\x27"\s,(]*$').Value + [regex]::Match($rest, '^[^\\/]*').Value
             if ($name -notmatch '[*?]') { return $true }
         }
