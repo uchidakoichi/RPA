@@ -4102,13 +4102,17 @@ function Get-FujiCommandOpenCode {
     return $open
 }
 
-# Whether the value goes to a program outside PowerShell (& C:\tools\run {{ARG:1}}). That may be a batch file, for which
-# cmd reads "&" once more. Cmdlets, methods and expressions take the value as it is.
+# Whether the code may start a program outside PowerShell (& C:\tools\run {{ARG:1}}). That may be a batch file, for which
+# cmd reads "&" once more. Only code whose every command is known to be PowerShell's own counts as "no".
+$script:FujiCommandOwn = '^(?:$|[$\[@~)+*/%?!:"-]|\.\w|[0-9.]+(?:$|\s*,)|(?:Add|Clear|Close|Compare|Compress|Convert|ConvertFrom|ConvertTo|Copy|Expand|Export|ForEach|Format|Get|Group|Import|Join|Measure|Move|New|Out|Read|Remove|Rename|Resolve|Select|Set|Sort|Split|Start|Stop|Tee|Test|Wait|Where|Write)-[A-Za-z]+(?:\s|$)|Invoke-(?:Item|WebRequest|RestMethod)(?:\s|$)|(?:if|else|elseif|for|foreach|while|do|until|switch|return|throw|try|catch|finally|break|continue|exit)(?:\s|$))'
 function Test-FujiCommandOutside {
     param([AllowEmptyString()][string]$Code)
-    $part = [regex]::Match((Get-FujiCommandOpenCode $Code), '[^;|{}(\r\n]*$').Value -replace '^\s*(?:\$[\w:]+\s*=\s*)?', ''
-    if ($part -match '^Start-Process\s') { return ($part -notmatch '^Start-Process\s+(?:-(?:FilePath|LiteralPath)[\s:]+)?(?:\\?")?$') }
-    return ($part -match '^[&.]' -or $part -match '^(?![A-Za-z]+-[A-Za-z]+\s|(?:return|throw|if|elseif|while|switch|foreach|in)\b)[A-Za-z][^\s=]*\s')
+    # a text with $( ) in it is code as well, so it stays
+    $rest = $script:FujiPlaceholder.Replace(($Code -replace '"\s*$', ''), '~') -replace '\\"(?:(?!\$\(|\\").)*\\"', '~' -replace '\x27[^\x27]*\x27', '~'     # ~ for a text
+    if ($rest -match '\\"') { return $true }
+    if ($rest -match '\bStart-Process\b(?!\s+(?:-(?:FilePath|LiteralPath)[\s:]+)?~(?:\s+-(?:Verb|WindowStyle)\s+\w+|\s+-Wait)*\s*(?:$|[;|)}]))') { return $true }
+    foreach ($part in ($rest -split '[;|{}()=\r\n]|&&')) { if ($part.Trim() -notmatch $script:FujiCommandOwn) { return $true } }
+    return $false
 }
 
 # Whether a word of PowerShell begins here ("C:\a={{ARG:1}}" goes on with one)
@@ -4130,7 +4134,10 @@ function Get-FujiCommandArgumentError {
         if ($quote -eq "'") { return 'validate.runArgQuote' }
         # Open(C:\a\${env:x}.xlsx) is no expression
         $after = $Text.Substring($m.Index + $m.Length)
-        if ($quote -eq '' -and (Get-FujiCommandOpenCode $code) -match '\w\([^()]*$' -and ($before -match '[\w\\/:}]$' -or $after -match '^(?:[\w\\/:$]|\{\{)')) { return 'validate.runArgJoin' }
+        # (nor is $f=${env:x}\a.xlsx: the first word of a statement)
+        $open = Get-FujiCommandOpenCode $code
+        $first = ([regex]::Match($open, '[^;|{}(\r\n]*$').Value -replace '^\s*(?:\$[\w:.]+\s*\+?=\s*)?', '') -notmatch '\s'
+        if ($quote -eq '' -and ($first -or $open -match '\w\([^()]*$') -and ($before -match '[\w\\/:}]$' -or $after -match '^(?:[\w\\/:$]|\{\{)')) { return 'validate.runArgJoin' }
         # ${env:x}.zip would be a property of the text
         if ($quote -eq '' -and (Test-FujiCommandWordStart $before) -and $after -match '^(?:\[|\.(?!\w+\s*\(|Length\b))') { return 'validate.runArgJoin' }
     }
@@ -4139,14 +4146,13 @@ function Get-FujiCommandArgumentError {
 
 # A RUN with {{ARG:...}}: Text = what is started, Names = variable -> placeholder of its value,
 # Plain = the same with plain placeholders, '{{column}}' where the value is a word of its own (for the checks and the log)
-# Outside = the variables that go to a program outside PowerShell
+# Outside = the values may go to a program outside PowerShell
 # -Empty: the variables whose value is empty. Windows keeps no empty variable, so '' is written for a word of its own.
 function ConvertTo-FujiCommandArgument {
     param([AllowNull()][AllowEmptyString()][string]$Text, [string[]]$Empty = @())
     $run = New-Object -TypeName System.Text.StringBuilder
     $plain = New-Object -TypeName System.Text.StringBuilder
     $names = [ordered]@{}
-    $outside = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $last = 0
     foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
         $between = $Text.Substring($last, $m.Index - $last)
@@ -4156,7 +4162,6 @@ function ConvertTo-FujiCommandArgument {
         $value = '{{' + $m.Groups[1].Value.Trim() + '}}'
         $names[$name] = $value
         $code = [string](Get-FujiCommandCode $before)
-        if (Test-FujiCommandOutside $code) { $outside.Add($name) }
         $made = '${env:' + $name + '}'
         if ((Test-FujiCommandWordStart $before) -and $Text.Substring($last) -match '^(?:[\s),;+"\x27.}]|$)' -and (Get-FujiCommandQuote $code) -eq '') {
             $value = "'" + $value + "'"
@@ -4167,7 +4172,7 @@ function ConvertTo-FujiCommandArgument {
     }
     [void]$run.Append($Text.Substring($last))
     [void]$plain.Append($Text.Substring($last))
-    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names; Outside = $outside.ToArray() }
+    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names; Outside = ($names.Count -gt 0 -and (Test-FujiCommandOutside ([string](Get-FujiCommandCode $Text)))) }
 }
 
 function Write-FujiContextLog {
@@ -5549,16 +5554,18 @@ function Invoke-FujiRunCommand {
         $unsafePattern = $script:FujiPowerShellUnsafe
         $val = Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
     }
+    $reparse = $false
     if ($handed.Count -gt 0) {
         # a plain value may name what reads the line again
-        if ([string](Get-FujiCommandCode $val) -match $script:FujiCommandReparse) { return (Get-FujiRunError (Get-FujiText 'validate.runArgShell')) }
-        if ($unsafe.Count -eq 0) {
-            foreach ($name in $made.Outside) { [void](Expand-FujiRunText -Run $Run -Text $made.Names[$name] -Unsafe $unsafe -UnsafePattern $script:FujiCommandUnsafe) }
+        if ($unsafe.Count -eq 0 -and [string](Get-FujiCommandCode $val) -match $script:FujiCommandReparse) { $reparse = $true; $unsafe.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $plain) 80)) }
+        if ($unsafe.Count -eq 0 -and $made.Outside) {
+            foreach ($name in @($made.Names.Keys)) { [void](Expand-FujiRunText -Run $Run -Text $made.Names[$name] -Unsafe $unsafe -UnsafePattern $script:FujiCommandUnsafe) }
             if ($unsafe.Count -gt 0) { $unsafePattern = $script:FujiCommandUnsafe }
         }
     }
-    $made = [regex]::Match($plain, '(?i)\s/c[\s"].*$', [System.Text.RegularExpressions.RegexOptions]::Singleline).Value     # what forfiles starts
-    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $made -and $val -match '\bforfiles\b') {
+    $made = [regex]::Match($plain, '(?i)\s[/-]c(?=[\s":]|$).*$', [System.Text.RegularExpressions.RegexOptions]::Singleline).Value     # what forfiles starts
+    if ($made -eq '') { $made = $plain }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $val -match '\bforfiles\b') {
         $all = Expand-FujiRunText -Run $Run -Text $made -Unsafe $unsafe -UnsafePattern $script:FujiForfilesUnsafe
         # two values, or a value and the step, may make the 0x26
         if ($unsafe.Count -eq 0 -and $script:FujiForfilesUnsafe.Matches($all).Count -gt $script:FujiForfilesUnsafe.Matches($script:FujiPlaceholder.Replace($made, ' ')).Count) { $unsafe.Add((Format-FujiShort $all 80)) }
@@ -5643,6 +5650,7 @@ function Invoke-FujiRunCommand {
                 if ([object]::ReferenceEquals($unsafePattern, $script:FujiPowerShellUnsafe)) { $whyKey = 'run.runUnsafePs' }
                 if ($climbs) { $whyKey = 'run.runClimbs' }
                 $why = Get-FujiText $whyKey ($unsafe -join ([string][char]0x3001))
+                if ($reparse) { $why = (Get-FujiText 'validate.runArgShell') + ' ' + $unsafe[0] }
                 Write-FujiRunLog $Run ([string][char]0x26A0 + ' ' + $why) 'error'
                 Add-FujiErrorRow -Run $Run -Reason $why
                 Set-FujiRowResult -Run $Run -Status (Get-FujiText 'run.resultSkip') -Note $why
