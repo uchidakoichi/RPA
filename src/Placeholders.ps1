@@ -79,11 +79,14 @@ function Get-FujiCommandOpenCode {
 $script:FujiCommandOwn = '^(?:$|[$\[@~)+*/%?!:"-]|\.\w|[0-9.]+(?:$|\s*,)|(?:Add|Clear|Close|Compare|Compress|Convert|ConvertFrom|ConvertTo|Copy|Expand|Export|ForEach|Format|Get|Group|Import|Join|Measure|Move|New|Out|Read|Remove|Rename|Resolve|Select|Set|Sort|Split|Start|Stop|Tee|Test|Wait|Where|Write)-[A-Za-z]+(?:\s|$)|Invoke-(?:Item|WebRequest|RestMethod)(?:\s|$)|(?:if|else|elseif|for|foreach|while|do|until|switch|return|throw|try|catch|finally|break|continue|exit)(?:\s|$))'
 function Test-FujiCommandOutside {
     param([AllowEmptyString()][string]$Code)
-    # a text with $( ) in it is code as well, so it stays
-    $rest = $script:FujiPlaceholder.Replace(($Code -replace '"\s*$', ''), '~') -replace '\\"(?:(?!\$\(|\\").)*\\"', '~' -replace '\x27[^\x27]*\x27', '~'     # ~ for a text
-    if ($rest -match '\\"') { return $true }
+    # ~ for a text (one with $( ) in it is code as well, so it stays) and for {{ARG:...}}; P for a plain value, which may name a program
+    $rest = $Code -replace '"\s*$', '' -replace '\\"(?:(?!\$\(|\\").)*\\"', '~' -replace '\x27[^\x27]*\x27', '~'
+    $rest = $script:FujiPlaceholder.Replace($script:FujiCommandArgument.Replace($rest, '~'), 'P')
+    if ($rest -match '\\"|&|~[\\/]\S*\s+[^\s;|)},+-]|Diagnostics\.Process|\bProcess(?:StartInfo)?\]|Win32_Process|ScheduledTask|-ComObject\s+(?:~|P\b|Shell|WScript|Schedule)') { return $true }
     if ($rest -match '\bStart-Process\b(?!\s+(?:-(?:FilePath|LiteralPath)[\s:]+)?~(?:\s+-(?:Verb|WindowStyle)\s+\w+|\s+-Wait)*\s*(?:$|[;|)}]))') { return $true }
-    foreach ($part in ($rest -split '[;|{}()=\r\n]|&&')) { if ($part.Trim() -notmatch $script:FujiCommandOwn) { return $true } }
+    foreach ($part in ($rest -split '[;|{}()=\r\n]')) {
+        if (($part.Trim() -replace '^(?:(?:return|throw|exit|else|do|try|finally)\s+)+', '') -notmatch $script:FujiCommandOwn) { return $true }
+    }
     return $false
 }
 

@@ -1675,6 +1675,14 @@ foreach ($t in @(@('& C:\tools\run {{ARG:1}}', 'a&calc', $false), @('run {{ARG:1
         @('$v={{ARG:1}}; & C:\tools\run $v', 'a&calc', $false),
         @('& C:\tools\run ({{ARG:1}}.Trim())', 'a&calc', $false),
         @('\tools\run {{ARG:1}}', 'a&calc', $false),
+        @('{{2}} {{ARG:1}}', 'a&calc', $false),
+        @('{{2}}\run {{ARG:1}}', 'a&calc', $false),
+        @('return & C:\tools\run {{ARG:1}}', 'a&calc', $false),
+        @('return run {{ARG:1}}', 'a&calc', $false),
+        @('if ($true) { exit run {{ARG:1}} }', 'a&calc', $false),
+        @('[Diagnostics.Process]::Start(''C:\tools\run'', {{ARG:1}})', 'a&calc', $false),
+        @('return {{ARG:1}}', 'a&calc', $true),
+        @('Copy-Item {{ARG:1}} ''C:\out\{{2}}''', 'a&calc', $true),
         @('7z a {{ARG:1}}', 'a&calc', $false), @('PING {{ARG:1}}', 'a&calc', $false), @('QPDF {{ARG:1}}', 'a&calc', $false),
         @('Run-Tool {{ARG:1}}', 'a&calc', $false),
         @('Set-Content C:\o.txt \"$(run {{ARG:1}})\"', 'a&calc', $false),
@@ -1682,7 +1690,7 @@ foreach ($t in @(@('& C:\tools\run {{ARG:1}}', 'a&calc', $false), @('run {{ARG:1
         @('$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:1}},0,$true); $b.Worksheets.Item(1).PrintOut([Type]::Missing,[int]{{ARG:1}}); $b.Close($false)', 'a&calc', $true),
         @('Get-ChildItem {{ARG:1}} | Where-Object { $_.Length -gt 0 } | ForEach-Object { Copy-Item $_.FullName \"C:\out\{{ARG:1}}\" }', 'a&calc', $true),
         @('Start-Process -FilePath {{ARG:1}} -Verb Print', 'C:\a & b.pdf', $true), @('$b=$x.Open({{ARG:1}},0); $b.SaveAs({{ARG:1}})', 'C:\a & b.pdf', $true), @('Get-Item {{ARG:1}}', 'a & b', $true), @('if ({{ARG:1}} -eq ''a'') { Get-Item {{ARG:1}} }', 'a & b', $true), @('$v = {{ARG:1}}; {{2}} $v', 'a', $false))) {
-    $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@($t[1], 'iex', 'z'))
+    $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@($t[1], $(if ($t[0] -match '^\$v = ') { 'iex' } else { 'tool' }), 'z'))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: outside PowerShell ' + $t[0] + ' <- ' + $t[1])
 }
