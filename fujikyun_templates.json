@@ -1230,7 +1230,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"Compress-Archive -Path {{ARG:フォルダ}}\\* -DestinationPath C:\\RPA作業\\ZIP\\{{ARG:ZIP名}}.zip -Force\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"Compress-Archive -Path \\\"{{ARG:フォルダ}}\\*\\\" -DestinationPath \\\"C:\\RPA作業\\ZIP\\{{ARG:ZIP名}}.zip\\\" -Force\""
     ],
     [
      "LOOP_START",
@@ -1302,7 +1302,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"Expand-Archive -Path C:\\RPA作業\\受信\\{{ARG:ZIP名}}.zip -DestinationPath C:\\RPA作業\\展開\\{{ARG:ZIP名}} -Force\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"Expand-Archive -Path \\\"C:\\RPA作業\\受信\\{{ARG:ZIP名}}.zip\\\" -DestinationPath \\\"C:\\RPA作業\\展開\\{{ARG:ZIP名}}\\\" -Force\""
     ],
     [
      "WAIT",

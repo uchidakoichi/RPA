@@ -31,7 +31,7 @@ function Get-FujiCommandUnsafePattern {
 # text, so no character of the value is code, and the value stays one argument.
 $script:FujiCommandArgument = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('\{\{\s*ARG:([^{}]+)\}\}', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 # What reads a text as a command once more: there a value would be code again
-$script:FujiCommandReparse = '(?<![\w-])(?:cmd|powershell|pwsh|cscript|mshta|bash|wsl|forfiles|iex|icm|Invoke-Expression|Invoke-Command)(?:\.exe)?(?![\w-])|(?<![\w-])wscript(?!\.Shell)(?![\w-])|\bcomspec\b|ScriptBlock\]?::Create|\bInvokeScript\b|\.(?:Run|Exec|ShellExecute)\s*\(|\.(?:bat|cmd)(?!\w)'
+$script:FujiCommandReparse = '(?<![\w-])(?:cmd|powershell|pwsh|cscript|mshta|bash|wsl|forfiles|iex|icm|Invoke-Expression|Invoke-Command)(?:\.exe)?(?![\w-])|(?<![\w-])wscript(?!\.Shell)(?![\w-])|\bcomspec\b|ScriptBlock\]?::Create|\b(?:InvokeScript|ExpandString)\b|\.(?:Run|Exec|ShellExecute)\s*\(|\.(?:bat|cmd)(?!\w)'
 # forfiles turns 0x26 into "&" before it starts its command
 $script:FujiForfilesUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('0x[0-9a-f]{2}', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
 
@@ -66,6 +66,23 @@ function Get-FujiCommandQuote {
     return $open.Peek()
 }
 
+# The code with its texts and closed brackets taken away: what the end of it is within
+function Get-FujiCommandOpenCode {
+    param([AllowEmptyString()][string]$Code)
+    $open = $script:FujiPlaceholder.Replace($Code, 'P') -replace '\\"[^"]*\\"', 'Q' -replace '\x27[^\x27]*\x27', 'Q'
+    while ($open -match '\([^()]*\)') { $open = $open -replace '\([^()]*\)', 'Q' }
+    return $open
+}
+
+# Whether the value goes to a program outside PowerShell (& C:\tools\run {{ARG:1}}). That may be a batch file, for which
+# cmd reads "&" once more. Cmdlets, methods and expressions take the value as it is.
+function Test-FujiCommandOutside {
+    param([AllowEmptyString()][string]$Code)
+    $part = [regex]::Match((Get-FujiCommandOpenCode $Code), '[^;|{}(\r\n]*$').Value -replace '^\s*(?:\$[\w:]+\s*=\s*)?', ''
+    if ($part -match '^Start-Process\s') { return ($part -notmatch '^Start-Process\s+(?:-(?:FilePath|LiteralPath)[\s:]+)?(?:\\?")?$') }
+    return ($part -match '^[&.]' -or $part -match '^(?![A-Za-z]+-[A-Za-z]+\s|(?:return|throw|if|elseif|while|switch|foreach|in)\b)[A-Za-z][^\s=]*\s')
+}
+
 # Whether a word of PowerShell begins here ("C:\a={{ARG:1}}" goes on with one)
 function Test-FujiCommandWordStart {
     param([AllowEmptyString()][string]$Before)
@@ -83,20 +100,25 @@ function Get-FujiCommandArgumentError {
         # '...' keeps ${env:...} as it is written; \"...\" does not
         $quote = Get-FujiCommandQuote $code
         if ($quote -eq "'") { return 'validate.runArgQuote' }
+        # Open(C:\a\${env:x}.xlsx) is no expression
+        $after = $Text.Substring($m.Index + $m.Length)
+        if ($quote -eq '' -and (Get-FujiCommandOpenCode $code) -match '\w\([^()]*$' -and ($before -match '[\w\\/:}]$' -or $after -match '^(?:[\w\\/:$]|\{\{)')) { return 'validate.runArgJoin' }
         # ${env:x}.zip would be a property of the text
-        if ($quote -eq '' -and (Test-FujiCommandWordStart $before) -and $Text.Substring($m.Index + $m.Length) -match '^(?:\[|\.(?!\w+\s*\(|Length\b))') { return 'validate.runArgJoin' }
+        if ($quote -eq '' -and (Test-FujiCommandWordStart $before) -and $after -match '^(?:\[|\.(?!\w+\s*\(|Length\b))') { return 'validate.runArgJoin' }
     }
     return ''
 }
 
 # A RUN with {{ARG:...}}: Text = what is started, Names = variable -> placeholder of its value,
 # Plain = the same with plain placeholders, '{{column}}' where the value is a word of its own (for the checks and the log)
-# Empty: the variables whose value is empty. Windows keeps no empty variable, so '' is written for a word of its own.
+# Outside = the variables that go to a program outside PowerShell
+# -Empty: the variables whose value is empty. Windows keeps no empty variable, so '' is written for a word of its own.
 function ConvertTo-FujiCommandArgument {
     param([AllowNull()][AllowEmptyString()][string]$Text, [string[]]$Empty = @())
     $run = New-Object -TypeName System.Text.StringBuilder
     $plain = New-Object -TypeName System.Text.StringBuilder
     $names = [ordered]@{}
+    $outside = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $last = 0
     foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
         $between = $Text.Substring($last, $m.Index - $last)
@@ -105,8 +127,10 @@ function ConvertTo-FujiCommandArgument {
         $name = 'FUJIKYUN_ARG_' + ($names.Count + 1)
         $value = '{{' + $m.Groups[1].Value.Trim() + '}}'
         $names[$name] = $value
+        $code = [string](Get-FujiCommandCode $before)
+        if (Test-FujiCommandOutside $code) { $outside.Add($name) }
         $made = '${env:' + $name + '}'
-        if ((Test-FujiCommandWordStart $before) -and $Text.Substring($last) -match '^(?:[\s),;+"\x27.}]|$)' -and (Get-FujiCommandQuote ([string](Get-FujiCommandCode $before))) -eq '') {
+        if ((Test-FujiCommandWordStart $before) -and $Text.Substring($last) -match '^(?:[\s),;+"\x27.}]|$)' -and (Get-FujiCommandQuote $code) -eq '') {
             $value = "'" + $value + "'"
             if ($Empty -contains $name) { $made = "''" }
         }
@@ -115,7 +139,7 @@ function ConvertTo-FujiCommandArgument {
     }
     [void]$run.Append($Text.Substring($last))
     [void]$plain.Append($Text.Substring($last))
-    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names }
+    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names; Outside = $outside.ToArray() }
 }
 
 function Write-FujiContextLog {

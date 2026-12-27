@@ -1132,7 +1132,20 @@ function Invoke-FujiRunCommand {
         $unsafePattern = $script:FujiPowerShellUnsafe
         $val = Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
     }
-    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $val -match '\bforfiles\b') { [void](Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiForfilesUnsafe) }
+    if ($handed.Count -gt 0) {
+        # a plain value may name what reads the line again
+        if ([string](Get-FujiCommandCode $val) -match $script:FujiCommandReparse) { return (Get-FujiRunError (Get-FujiText 'validate.runArgShell')) }
+        if ($unsafe.Count -eq 0) {
+            foreach ($name in $made.Outside) { [void](Expand-FujiRunText -Run $Run -Text $made.Names[$name] -Unsafe $unsafe -UnsafePattern $script:FujiCommandUnsafe) }
+            if ($unsafe.Count -gt 0) { $unsafePattern = $script:FujiCommandUnsafe }
+        }
+    }
+    $made = [regex]::Match($plain, '(?i)\s/c[\s"].*$', [System.Text.RegularExpressions.RegexOptions]::Singleline).Value     # what forfiles starts
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $made -and $val -match '\bforfiles\b') {
+        $all = Expand-FujiRunText -Run $Run -Text $made -Unsafe $unsafe -UnsafePattern $script:FujiForfilesUnsafe
+        # two values, or a value and the step, may make the 0x26
+        if ($unsafe.Count -eq 0 -and $script:FujiForfilesUnsafe.Matches($all).Count -gt $script:FujiForfilesUnsafe.Matches($script:FujiPlaceholder.Replace($made, ' ')).Count) { $unsafe.Add((Format-FujiShort $all 80)) }
+    }
     $climbs = $false
     $shown = $val
     if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }

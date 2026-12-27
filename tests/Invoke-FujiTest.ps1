@@ -1660,7 +1660,8 @@ foreach ($t in @(@('cmd /c echo {{ARG:1}}', 'validate.runArgPlace'), @('powershe
         @('powershell -Command "x \"it''s {{ARG:1}}\""', ''), @('cmd /c powershell.exe -NoProfile -c x {{ARG:1}}', ''), @('powershell -Command "x ''a'' {{ARG:1}}"', ''),
         @('powershell -Command "cmd /c mkdir C:\Z\{{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "iex {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "& C:\a.bat {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "(New-Object -ComObject WScript.Shell).Run({{ARG:1}})"', 'validate.runArgShell'),
         @('powershell -Command "(New-Object -ComObject WScript.Shell).CreateShortcut({{ARG:cmd}})"', ''), @('powershell -Command "x \"$(Split-Path -Leaf ''{{ARG:1}}'')\""', 'validate.runArgQuote'), @('powershell -Command "x \"$(Split-Path -Leaf {{ARG:1}}) it''s\" {{ARG:1}}"', ''),
-        @('powershell -Command "x -Path:{{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x C:\a={{ARG:1}}.zip"', ''), @('notepad.exe', ''))) {
+        @('powershell -Command "x -Path:{{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x C:\a={{ARG:1}}.zip"', ''),
+        @('powershell -Command "$x.Open(C:\a\{{ARG:1}}.xlsx)"', 'validate.runArgJoin'), @('powershell -Command "$x.Open({{ARG:1}}\{{ARG:2}})"', 'validate.runArgJoin'), @('powershell -Command "$x.Open(\"C:\a b\{{ARG:1}}.xlsx\",{{ARG:2}})"', ''), @('powershell -Command "$x.Open((Get-Item C:\a\{{ARG:1}}.xlsx))"', ''), @('powershell -Command "$x.Open(''C:\a\'' + {{ARG:1}} + ''.xlsx'')"', ''), @('notepad.exe', ''))) {
     Assert-Equal $t[1] (Get-FujiCommandArgumentError $t[0]) ('run arg: check of ' + $t[0])
     $want = ''
     if ($t[1]) { $want = Get-FujiText $t[1]; Assert-True ($want.Contains('{{ARG:')) 'run arg: the text shows how to write it' }
@@ -1669,6 +1670,18 @@ foreach ($t in @(@('cmd /c echo {{ARG:1}}', 'validate.runArgPlace'), @('powershe
 $run = New-TestRun -Steps @(, @('RUN', 'powershell -Command "if ({{ARG:1}} -eq ''''){ T \"a {{ARG:1}} b\" C:\Z\{{ARG:1}}.zip }"')) -Rows @(, [string[]]@('', 'z'))
 [void](Invoke-FujiRun -Run $run)
 Assert-Equal 'START powershell -Command "if ('''' -eq ''''){ T \"a ${env:FUJIKYUN_ARG_2} b\" C:\Z\${env:FUJIKYUN_ARG_3}.zip }"' (Get-FakeCall 'START') 'run arg: an empty value is an empty text'
+foreach ($t in @(@('& C:\tools\run {{ARG:1}}', 'a&calc', $false), @('run {{ARG:1}}', 'a&calc', $false), @('$r = run -x {{ARG:1}}', 'a&calc', $false), @('& {{ARG:1}}', 'a&calc', $false), @('Start-Process C:\tools\run -ArgumentList {{ARG:1}}', 'a&calc', $false), @('& ''C:\t\run'' {{ARG:1}}', 'a (1)', $true),
+        @('Start-Process -FilePath {{ARG:1}} -Verb Print', 'C:\a & b.pdf', $true), @('$b=$x.Open({{ARG:1}},0); $b.SaveAs({{ARG:1}})', 'C:\a & b.pdf', $true), @('Get-Item {{ARG:1}}', 'a & b', $true), @('if ({{ARG:1}} -eq ''a'') { Get-Item {{ARG:1}} }', 'a & b', $true), @('$v = {{ARG:1}}; {{2}} $v', 'a', $false))) {
+    $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@($t[1], 'iex', 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: outside PowerShell ' + $t[0] + ' <- ' + $t[1])
+}
+$run = New-TestRun -Steps @(, @('RUN', 'forfiles /p "{{1}}" /c "cmd /c move @path 0x22{{2}}{{3}}0x22"')) -Rows @(, [string[]]@('C:\1920x1080', 'a0', 'x26calc', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-Equal '' (Get-FakeCall 'START') 'run: forfiles, two values make a code'
+$run = New-TestRun -Steps @(, @('RUN', 'forfiles /p "{{1}}" /c "cmd /c move @path 0x22{{2}}0x22"')) -Rows @(, [string[]]@('C:\1920x1080', 'C:\a', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-True ((Get-FakeCall 'START') -ne '') 'run: forfiles, the folder of /p may hold 0x10'
 foreach ($t in @(@('a0x26calc', $false), @('0x2', $true))) {
     $run = New-TestRun -Steps @(, @('RUN', 'forfiles /p C:\in /c "cmd /c move @path 0x22{{1}}0x22"')) -Rows @(, [string[]]@($t[0], 'z'))
     [void](Invoke-FujiRun -Run $run)

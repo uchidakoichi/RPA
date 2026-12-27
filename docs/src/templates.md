@@ -1246,7 +1246,7 @@ CSVのフォルダを1つずつ ZIP ファイルに圧縮します（PowerShell 
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Compress-Archive -Path {{ARG:フォルダ}}\* -DestinationPath C:\RPA作業\ZIP\{{ARG:ZIP名}}.zip -Force"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Compress-Archive -Path \"{{ARG:フォルダ}}\*\" -DestinationPath \"C:\RPA作業\ZIP\{{ARG:ZIP名}}.zip\" -Force"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「C:\RPA作業\ZIP\{{ZIP名}…」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -1290,7 +1290,7 @@ CSVの ZIP ファイルを、ZIPと同じ名前のフォルダへ1つずつ展�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Expand-Archive -Path C:\RPA作業\受信\{{ARG:ZIP名}}.zip -DestinationPath C:\RPA作業\展開\{{ARG:ZIP名}} -Force"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Expand-Archive -Path \"C:\RPA作業\受信\{{ARG:ZIP名}}.zip\" -DestinationPath \"C:\RPA作業\展開\{{ARG:ZIP名}}\" -Force"` |  |
 | 2 | `WAIT` 待機 | `5000` |  |
 
 **カスタマイズのポイント**
