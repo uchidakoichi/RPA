@@ -93,6 +93,13 @@ function Test-FujiCommandOutside {
         if ($c.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Unknown -or [string]$c.GetCommandName() -notmatch $script:FujiCommandOwn) { return $true }
         # Start-Process with a document only
         if ($c.GetCommandName() -eq 'Start-Process' -and $c.Extent.Text -notmatch '^Start-Process\s+(?:-(?:FilePath|LiteralPath)[\s:]+)?(?:\$\{env:FUJIKYUN_ARG\w*\}|"[^"]*"|\x27[^\x27]*\x27)(?:\s+-(?:Verb|WindowStyle)\s+\w+|\s+-Wait)*$') { return $true }
+        # ForEach-Object Run ... calls a method by its name
+        if ($c.GetCommandName() -match '^(?:ForEach-Object|foreach|%)$') {
+            for ($i = 1; $i -lt $c.CommandElements.Count; $i++) {
+                $part = $c.CommandElements[$i]
+                if ($part -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst] -and -not ($part -is [System.Management.Automation.Language.CommandParameterAst] -and $part.ParameterName -match '^(?:Process|Begin|End)$')) { return $true }
+            }
+        }
         if ($c.GetCommandName() -eq 'New-Object') {
             $parts = $c.CommandElements
             for ($i = 1; $i -lt $parts.Count; $i++) {
@@ -105,9 +112,9 @@ function Test-FujiCommandOutside {
             }
         }
     }
-    # .'Run'( ) and .$name( )
-    foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
-        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|ShellExecute)$') { return $true }
+    # .'Run'( ), .$name( ) and .Run.Invoke( ); the arguments of a shortcut go to a program as well
+    foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true)) {
+        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|ShellExecute|InvokeMember|Arguments)$') { return $true }
     }
     return $false
 }
