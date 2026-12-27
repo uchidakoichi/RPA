@@ -5261,7 +5261,7 @@ $script:FujiCommandFirst = '^[\s"]*(?:\$\w+\s*=\s*)?[\s(]*(?:[A-Za-z]+-[A-Za-z]+
 # powershell -NoProfile -ExecutionPolicy Bypass -Command "
 $script:FujiCommandLauncher = '^\s*"?(?:[^"\s]*\\)?(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-(?!c)\w+(?:\s+(?![A-Za-z]+-[A-Za-z])[^\s"$(\[-][^\s"]*)?)*\s+(?:-c[a-z]*\s+)?"?'
 # Built-in commands of cmd that work on files, where a command begins; an option may follow without a space (del/q)
-$script:FujiFileCommand = '(?:^|[&|(@]\s*|/[ck]\s*"?|\b(?:do|else)\s+@?|\bif\s+(?:/i\s+)?(?:not\s+)?(?:exist\s+(?:"[^"]*"|\S+)|errorlevel\s+\d+|\S+\s*==\s*\S+)\s+)(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace)(?:\.exe)?[\s/,;=](?:"[^"]*"|\)(?![\s)]|$)|[^&|)"])*(?:"[^"]*)?$'
+$script:FujiFileCommand = '(?:^|[&|(@]\s*|/[ck]\s*"?|\b(?:do|else)\s+@?|\bif\s+(?:/i\s+)?(?:not\s+)?(?:exist\s+(?:"[^"]*"|\S+)|errorlevel\s+\d+|\S+\s*==\s*\S+)\s+)(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace)(?:\.exe)?[\s/,;=](?>"[^"]*"|\([^()"]*\)|\)(?![\s)]|$)|[^&|)"])*(?:"[^"]*)?$'
 $script:FujiFileCmdlet = '(?:^|[\s"&|(;])(?:(?:Remove|Copy|Move|Rename|Clear)-Item|del|erase|rd|rmdir|rm|ri|copy|cp|cpi|move|mv|mi|ren|rni)(?:[\s")]|$)'
 # RUN of PowerShell that puts a path together: whether a value may lead out of the folder, or take more files
 function Test-FujiCommandJoinEscape {
@@ -5272,9 +5272,12 @@ function Test-FujiCommandJoinEscape {
         $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
         $after = $Text.Substring($m.Index + $m.Length)
         $before = [regex]::Match(($Text.Substring(0, $m.Index) -replace $script:FujiCommandLauncher, ''), '(?:[^;|{}]|\{\{[^{}]*\}\}|\$\{[^{}]*\})*$').Value
+        # what is still open before the value: the texts and closed brackets taken away
+        $open = $before -replace '\x27[^\x27]*\x27|"[^"]*"', ''
+        while ($open -match '\([^()]*\)') { $open = $open -replace '\([^()]*\)', '' }
         # a whole path as the first argument, or only the name taken from a path
-        if (($before -match $script:FujiCommandFirst -or $before -match '\s-(?:Literal)?Path[\s:]+\\?["\x27]?$') -and $after -match '^(?:\\?["\x27]|[\s,)]|$)') { continue }
-        if ($before -match '::GetFileName(?:WithoutExtension)?\s*\(\s*\\?["\x27]$' -or $before -match '\bSplit-Path\s+-Leaf\s+(?:-Path\s+)?\\?["\x27]$' -or ($before -match '\bSplit-Path\s+(?:-Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s+-Leaf\b')) { continue }
+        if (($before -match $script:FujiCommandFirst -or ($before -match '\s-(?:Literal)?Path[\s:]+\\?["\x27]?$' -and ($open -replace '\bJoin-Path\s+-Path[\s:]+\\?["\x27]?$', '') -notmatch '\bJoin-Path\b|::(?:Combine|Concat|Join)\b')) -and $after -match '^(?:\\?["\x27]|[\s,)]|$)') { continue }
+        if ($inserted -notmatch '(?:^|[\\/])\s*\.{1,2}\s*$' -and ($before -match '::GetFileName(?:WithoutExtension)?\s*\(\s*\\?["\x27]$' -or $before -match '\bSplit-Path\s+-Leaf\s+(?:-Path\s+)?\\?["\x27]$' -or ($before -match '\bSplit-Path\s+(?:-Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s+-Leaf\b'))) { continue }
         if ($before -match '\(\s*Get-(?:Child)?Item\s+(?:-(?:Literal)?Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s*\)\.(?:Base)?Name\b') { continue }
         # "." too: two texts may make the ".."
         if ($inserted -match '(?:^|[\\/])\s*\.\.?\s*(?:[\\/]|$)') { return $true }
@@ -5290,14 +5293,12 @@ function Test-FujiCommandJoinEscape {
             }
         }
         # an argument of its own (Get-ChildItem '{{1}}'), outside the brackets of what joins a path
-        $open = $before -replace '\x27[^\x27]*\x27|"[^"]*"', ''
-        while ($open -match '\([^()]*\)') { $open = $open -replace '\([^()]*\)', '' }
-        if ($before -match '[^\s=+,(]\s+\\?["\x27]$' -and $after -match '^\\?["\x27](?!\s*\)*\s*(?:[+,.]|-(?:join|f|c?replace)\b))' -and $open -notmatch '\bJoin-Path\b|::(?:Combine|Concat|Join)\b') { continue }
+        if ($before -match '[^\s=+,(]\s+\\?["\x27]$' -and $before -notmatch '-(?:f|join|[ci]?replace)\s+\\?["\x27]$' -and $after -match '^\\?["\x27](?!\s*\)*\s*(?:[+,.]|-(?:join|f|c?replace)\b))' -and $open -notmatch '\bJoin-Path\b|::(?:Combine|Concat|Join)\b') { continue }
         # files the step does not ask for; the result may be used later in the line ($p = Join-Path ...; Remove-Item $p)
         if ($inserted -match '[*?]' -and $inserted -notmatch '^\s*(?:[A-Za-z]:|\\\\[^\\/*?]+\\|(?:https?|ftp)://)' -and $Text -match $script:FujiFileCmdlet -and
             ($before + $m.Value + [regex]::Match($after, '^[^;|]*').Value) -match $script:FujiCommandJoined -and
-            $before -notmatch '\b(?:Write-[A-Za-z]+|(?:Add|Set)-Content|Out-File|MessageBox)\b|-(?:Filter|Include|Exclude|c?(?:not)?like|c?(?:not)?match|c?replace)\b[^;|()]*$' -and
-            $after -notmatch '^\\?["\x27]\)*\s*(?:-c?replace\b|\.Replace\s*\()') {
+            $before -notmatch '\b(?:Write-[A-Za-z]+|(?:Add|Set)-Content|Out-File|MessageBox)\b|-(?:Filter|Include|Exclude|c?(?:not)?like|c?(?:not)?match)\b[^;|()]*$|-[ci]?replace\s+\\?["\x27][^"\x27]*$' -and
+            $after -notmatch '^\\?["\x27]\)*\s*(?:-[ci]?replace\b|\.Replace\s*\()\s*\\?["\x27][^"\x27]*[*?]') {
             $name = [regex]::Match($before, '[^\\/\x27"\s,(]*$').Value + [regex]::Match($rest, '^[^\\/]*').Value
             if ($name -notmatch '[*?]') { return $true }
         }

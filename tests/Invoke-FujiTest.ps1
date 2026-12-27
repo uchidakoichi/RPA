@@ -1605,6 +1605,13 @@ foreach ($t in @(@('C:\RPA\{{1}}.bat', 'a', $true), @('notepad.exe {{1}}', '..\x
         @("powershell -Command `"`$n = '{{1}}'; Remove-Item (Join-Path `$env:TEMP `$n)`"", '..', $false),
         @("powershell -Command `"Remove-Item (Join-Path (Join-Path `$env:TEMP 'a') '{{1}}')`"", '*', $false),
         @("cmd /c powershell -Command `"Copy-Item '{{1}}' (Join-Path `$env:TEMP 'out')`"", 'in\*.pdf', $true),
+        @("powershell -Command `"Remove-Item (Join-Path `$env:TEMP (Join-Path -Path '{{1}}' -ChildPath 'b'))`"", '..', $false),
+        @("powershell -Command `"Remove-Item (Join-Path `$env:TEMP (Split-Path -Leaf '{{1}}'))`"", 'a\..', $false),
+        @("powershell -Command `"Remove-Item (Join-Path `$env:TEMP ([IO.Path]::GetFileName('{{1}}')))`"", '..', $false),
+        @("powershell -Command `"Remove-Item ('C:\RPA\{0}' -f '{{1}}')`"", '*', $false),
+        @("powershell -Command `"Remove-Item ((Join-Path `$env:TEMP 'a') -replace 'a','{{1}}')`"", '*', $false),
+        @("powershell -Command `"Remove-Item (Join-Path `$env:TEMP ('{{1}}'.Replace('a','b')))`"", '*', $false),
+        @('cmd /c del/q a(1) report_{{1}}', '*', $false),
         @('cmd /c del/q report_{{1}}', '*', $false), @('cmd /c del/q report_{{1}}', '1.txt', $true),
         @('C:{{1}}.bat', '\other\evil', $false), @('cmd /c dir /s /b "{{$f}}\*{{1}}*" > C:\o.txt', 'a*2026', $true), @('notepad "{{$f}}{{1}}"', '*', $false),
         @("powershell -Command `"Copy-Item 'C:\a' '{{1}}'`"", '..\x', $true), @("powershell -Command `"Copy-Item 'C:\RPA\a {{1}}' 'C:\b'`"", '\..\..\x', $false))) {
