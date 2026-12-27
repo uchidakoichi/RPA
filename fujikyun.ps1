@@ -4154,7 +4154,7 @@ function Test-FujiCommandOutside {
 # SendKeys reads these as keys ("~" is Enter; a tab is one too). "[" and "]" are typed as they are.
 $script:FujiSendKeyUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[+^%~(){}\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 # A RUN that calls SendKeys: no value of the line may hold a key. Which value gets there is not looked into.
-$script:FujiSendKeyCall = '(?:\.\s*|\[\s*|(?:%|ForEach-Object|-MemberName)\s+)["\x27]?(?:SendKeys|SendWait)\b'
+$script:FujiSendKeyCall = '(?:\.|\[|(?:%|ForEach-Object|-MemberName)\s+)["\x27]?(?:SendKeys|SendWait)\b(?!\]?[\\/])'
 
 # Whether a word of PowerShell begins here ("C:\a={{ARG:1}}" goes on with one)
 function Test-FujiCommandWordStart {

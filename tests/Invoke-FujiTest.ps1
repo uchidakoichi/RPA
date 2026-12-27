@@ -1755,7 +1755,7 @@ foreach ($t in @(@(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.S
         @(('powershell -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(''{{1}}'')"'), ('a~'), $false),
         @(('powershell -Command "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::Send(''{{1}}'')"'), ('a~'), $false),
         @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys ""{{1}}"":close")'), ('a~'), $false),
-        @(('explorer "C:\RPA SendKeys\{{1}}"'), ('a+(1).xlsx'), $true),
+        @(('explorer "C:\RPA SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\1. SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\1.SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\[SendKeys]\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\100% SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\1. SendKeys memo\{{1}}"'), ('a+(1).xlsx'), $true),
         @(('powershell -File C:\t\SendKeys.ps1 "{{1}}"'), ('a~'), $true),
         @(('notepad "{{1}}"'), ('x.SendKeys a~'), $true))) {
     $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
