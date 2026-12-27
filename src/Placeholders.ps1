@@ -27,6 +27,57 @@ function Get-FujiCommandUnsafePattern {
     return $script:FujiCommandUnsafe
 }
 
+# RUN of PowerShell: {{ARG:column}} hands the value over in an environment variable. PowerShell reads ${env:...} as one
+# text, so no character of the value is code, and the value stays one argument.
+$script:FujiCommandArgument = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('\{\{\s*ARG:([^{}]+)\}\}', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+$script:FujiCommandArgumentStart = '(?:^|[\s(,=+;"{\[\]])$'     # where a word of PowerShell begins
+
+# Why {{ARG:...}} cannot be used as the text of a RUN writes it (a key of the texts), or ''
+function Get-FujiCommandArgumentError {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
+        $before = $Text.Substring(0, $m.Index)
+        $command = [regex]::Match($before, '^(?<head>.*?\b(?:powershell|pwsh)(?:\.exe)?"?\s(?:.*?\s)?)-c(?:ommand)?\s+"?(?<code>.*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
+        if (-not $command.Success -or $command.Groups['head'].Value -match '\s-f(?:ile)?\s') { return 'validate.runArgPlace' }
+        # '...' keeps ${env:...} as it is written; \"...\" does not
+        $code = $command.Groups['code'].Value
+        $quote = ''
+        for ($i = 0; $i -lt $code.Length; $i++) {
+            $one = [string]$code[$i]
+            if ($quote -ne "'" -and $one -eq '`') { $i++; continue }
+            if ($one -eq '\' -and $i + 1 -lt $code.Length -and [string]$code[$i + 1] -eq '"') { $one = '"'; $i++ } elseif ($one -eq '"') { continue }
+            if ($quote -eq '' -and ($one -eq "'" -or $one -eq '"')) { $quote = $one } elseif ($one -eq $quote) { $quote = '' }
+        }
+        if ($quote -eq "'") { return 'validate.runArgQuote' }
+        # ${env:x}.zip would be a property of the text
+        if ($quote -eq '' -and $before -match $script:FujiCommandArgumentStart -and $Text.Substring($m.Index + $m.Length) -match '^(?:\[|\.(?!\w+\s*\(|Length\b))') { return 'validate.runArgJoin' }
+    }
+    return ''
+}
+
+# A RUN with {{ARG:...}}: Text = what is started, Names = variable -> placeholder of its value,
+# Plain = the same with plain placeholders, '{{column}}' where the value is a word of its own (for the checks and the log)
+function ConvertTo-FujiCommandArgument {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    $run = New-Object -TypeName System.Text.StringBuilder
+    $plain = New-Object -TypeName System.Text.StringBuilder
+    $names = [ordered]@{}
+    $last = 0
+    foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
+        $between = $Text.Substring($last, $m.Index - $last)
+        $last = $m.Index + $m.Length
+        $name = 'FUJIKYUN_ARG_' + ($names.Count + 1)
+        $value = '{{' + $m.Groups[1].Value.Trim() + '}}'
+        $names[$name] = $value
+        [void]$run.Append($between).Append('${env:' + $name + '}')
+        if ($Text.Substring(0, $m.Index) -match $script:FujiCommandArgumentStart -and $Text.Substring($last) -match '^(?:[\s),;+"\x27.}]|$)') { $value = "'" + $value + "'" }
+        [void]$plain.Append($between).Append($value)
+    }
+    [void]$run.Append($Text.Substring($last))
+    [void]$plain.Append($Text.Substring($last))
+    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names }
+}
+
 function Write-FujiContextLog {
     param([hashtable]$Context, [string]$Message, [string]$Level = 'info')
     if ($Context -and $Context.ContainsKey('Log') -and $Context.Log) { & $Context.Log $Message $Level }

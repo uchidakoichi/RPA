@@ -1111,7 +1111,17 @@ function Invoke-FujiRunCommand {
     }
     $unsafe = $null
     $unsafePattern = $null
+    $plain = $val          # RUN: the text for the checks and the log, and the values handed over beside it
+    $handed = [ordered]@{}
     if ($cmd -eq 'RUN') {
+        if ($script:FujiCommandArgument.IsMatch($val)) {
+            $why = Get-FujiCommandArgumentError $val
+            if ($why) { return (Get-FujiRunError (Get-FujiText $why)) }
+            $made = ConvertTo-FujiCommandArgument $val
+            $val = $made.Text
+            $plain = $made.Plain
+            foreach ($name in @($made.Names.Keys)) { $handed[$name] = Expand-FujiRunText -Run $Run -Text $made.Names[$name] }
+        }
         $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $unsafePattern = Get-FujiCommandUnsafePattern -Command $val
     }
@@ -1120,10 +1130,12 @@ function Invoke-FujiRunCommand {
         # PowerShell named by an inserted value (e.g. {{1}} -Command ...): check the values again as for PowerShell
         $unsafe.Clear()
         $unsafePattern = $script:FujiPowerShellUnsafe
-        $val = Expand-FujiRunText -Run $Run -Text ([string]$Step.val) -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
+        $val = Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
     }
     $climbs = $false
-    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text ([string]$Step.val) -Value $val)) { $climbs = $true; $unsafe.Add((Format-FujiShort $val 80)) }
+    $shown = $val
+    if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text $plain -Value $shown)) { $climbs = $true; $unsafe.Add((Format-FujiShort $shown 80)) }
     $p = ConvertFrom-FujiStepValue -Cmd $cmd -Value ([string]$Step.val)
     switch ($cmd) {
         'GROUP_START' {
@@ -1206,13 +1218,13 @@ function Invoke-FujiRunCommand {
                 return @{ Action = 'skipRow' }
             }
             try {
-                $note = & $Run.Io.Start $val
+                $note = & $Run.Io.Start $val $handed
             } catch [System.OperationCanceledException] {
                 throw
             } catch {
-                return (Get-FujiRunError (Get-FujiText 'run.startFailed' $val $_.Exception.Message))
+                return (Get-FujiRunError (Get-FujiText 'run.startFailed' $shown $_.Exception.Message))
             }
-            Write-FujiRunLog $Run ((Get-FujiText 'run.started' $val) + [string]$note)
+            Write-FujiRunLog $Run ((Get-FujiText 'run.started' $shown) + [string]$note)
             return (Get-FujiRunNext)
         }
         'CLICK_NAME' {

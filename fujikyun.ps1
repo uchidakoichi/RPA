@@ -953,6 +953,7 @@ function Get-FujiMacroProblem {
             foreach ($t in $texts) {
                 foreach ($pm in $script:FujiPlaceholder.Matches($t)) {
                     $key = $pm.Groups[1].Value.Trim()
+                    if ($cmd -eq 'RUN') { $key = ($key -creplace '^ARG:', '').Trim() }
                     if ($key.StartsWith('$')) { $uses.Add(@{ MacroId = [string]$m.id; Macro = [string]$m.name; Index = $i; Name = $key.Substring(1).Trim() }); continue }
                     if ($key -match '^[0-9]+$') {
                         if ($Columns -ge 0 -and [int]$key -gt $Columns) { & $add $i 'warn' (Get-FujiText 'check.csvColumn' $key $Columns) }
@@ -1299,7 +1300,11 @@ function Test-FujiStepSetting {
             return (Get-FujiVarNameError $s['name'])
         }
         'SWITCH' { if ($s['title'] -eq '') { return (Get-FujiText 'validate.switchTitle') } }
-        'RUN' { if ($s['path'] -eq '') { return (Get-FujiText 'validate.runPath') } }
+        'RUN' {
+            if ($s['path'] -eq '') { return (Get-FujiText 'validate.runPath') }
+            $e = Get-FujiCommandArgumentError $s['path']
+            if ($e) { return (Get-FujiText $e) }
+        }
         'SCREENSHOT' { if ($s['name'] -eq '') { return (Get-FujiText 'validate.fileName') } }
         'MAIL' { if (([string]$s['to']).Trim() -eq '') { return (Get-FujiText 'validate.mailTo') } }
         'LOOP_START' {
@@ -4050,6 +4055,57 @@ function Get-FujiCommandUnsafePattern {
     return $script:FujiCommandUnsafe
 }
 
+# RUN of PowerShell: {{ARG:column}} hands the value over in an environment variable. PowerShell reads ${env:...} as one
+# text, so no character of the value is code, and the value stays one argument.
+$script:FujiCommandArgument = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('\{\{\s*ARG:([^{}]+)\}\}', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+$script:FujiCommandArgumentStart = '(?:^|[\s(,=+;"{\[\]])$'     # where a word of PowerShell begins
+
+# Why {{ARG:...}} cannot be used as the text of a RUN writes it (a key of the texts), or ''
+function Get-FujiCommandArgumentError {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
+        $before = $Text.Substring(0, $m.Index)
+        $command = [regex]::Match($before, '^(?<head>.*?\b(?:powershell|pwsh)(?:\.exe)?"?\s(?:.*?\s)?)-c(?:ommand)?\s+"?(?<code>.*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
+        if (-not $command.Success -or $command.Groups['head'].Value -match '\s-f(?:ile)?\s') { return 'validate.runArgPlace' }
+        # '...' keeps ${env:...} as it is written; \"...\" does not
+        $code = $command.Groups['code'].Value
+        $quote = ''
+        for ($i = 0; $i -lt $code.Length; $i++) {
+            $one = [string]$code[$i]
+            if ($quote -ne "'" -and $one -eq '`') { $i++; continue }
+            if ($one -eq '\' -and $i + 1 -lt $code.Length -and [string]$code[$i + 1] -eq '"') { $one = '"'; $i++ } elseif ($one -eq '"') { continue }
+            if ($quote -eq '' -and ($one -eq "'" -or $one -eq '"')) { $quote = $one } elseif ($one -eq $quote) { $quote = '' }
+        }
+        if ($quote -eq "'") { return 'validate.runArgQuote' }
+        # ${env:x}.zip would be a property of the text
+        if ($quote -eq '' -and $before -match $script:FujiCommandArgumentStart -and $Text.Substring($m.Index + $m.Length) -match '^(?:\[|\.(?!\w+\s*\(|Length\b))') { return 'validate.runArgJoin' }
+    }
+    return ''
+}
+
+# A RUN with {{ARG:...}}: Text = what is started, Names = variable -> placeholder of its value,
+# Plain = the same with plain placeholders, '{{column}}' where the value is a word of its own (for the checks and the log)
+function ConvertTo-FujiCommandArgument {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    $run = New-Object -TypeName System.Text.StringBuilder
+    $plain = New-Object -TypeName System.Text.StringBuilder
+    $names = [ordered]@{}
+    $last = 0
+    foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
+        $between = $Text.Substring($last, $m.Index - $last)
+        $last = $m.Index + $m.Length
+        $name = 'FUJIKYUN_ARG_' + ($names.Count + 1)
+        $value = '{{' + $m.Groups[1].Value.Trim() + '}}'
+        $names[$name] = $value
+        [void]$run.Append($between).Append('${env:' + $name + '}')
+        if ($Text.Substring(0, $m.Index) -match $script:FujiCommandArgumentStart -and $Text.Substring($last) -match '^(?:[\s),;+"\x27.}]|$)') { $value = "'" + $value + "'" }
+        [void]$plain.Append($between).Append($value)
+    }
+    [void]$run.Append($Text.Substring($last))
+    [void]$plain.Append($Text.Substring($last))
+    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names }
+}
+
 function Write-FujiContextLog {
     param([hashtable]$Context, [string]$Message, [string]$Level = 'info')
     if ($Context -and $Context.ContainsKey('Log') -and $Context.Log) { & $Context.Log $Message $Level }
@@ -5408,7 +5464,17 @@ function Invoke-FujiRunCommand {
     }
     $unsafe = $null
     $unsafePattern = $null
+    $plain = $val          # RUN: the text for the checks and the log, and the values handed over beside it
+    $handed = [ordered]@{}
     if ($cmd -eq 'RUN') {
+        if ($script:FujiCommandArgument.IsMatch($val)) {
+            $why = Get-FujiCommandArgumentError $val
+            if ($why) { return (Get-FujiRunError (Get-FujiText $why)) }
+            $made = ConvertTo-FujiCommandArgument $val
+            $val = $made.Text
+            $plain = $made.Plain
+            foreach ($name in @($made.Names.Keys)) { $handed[$name] = Expand-FujiRunText -Run $Run -Text $made.Names[$name] }
+        }
         $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $unsafePattern = Get-FujiCommandUnsafePattern -Command $val
     }
@@ -5417,10 +5483,12 @@ function Invoke-FujiRunCommand {
         # PowerShell named by an inserted value (e.g. {{1}} -Command ...): check the values again as for PowerShell
         $unsafe.Clear()
         $unsafePattern = $script:FujiPowerShellUnsafe
-        $val = Expand-FujiRunText -Run $Run -Text ([string]$Step.val) -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
+        $val = Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
     }
     $climbs = $false
-    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text ([string]$Step.val) -Value $val)) { $climbs = $true; $unsafe.Add((Format-FujiShort $val 80)) }
+    $shown = $val
+    if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text $plain -Value $shown)) { $climbs = $true; $unsafe.Add((Format-FujiShort $shown 80)) }
     $p = ConvertFrom-FujiStepValue -Cmd $cmd -Value ([string]$Step.val)
     switch ($cmd) {
         'GROUP_START' {
@@ -5503,13 +5571,13 @@ function Invoke-FujiRunCommand {
                 return @{ Action = 'skipRow' }
             }
             try {
-                $note = & $Run.Io.Start $val
+                $note = & $Run.Io.Start $val $handed
             } catch [System.OperationCanceledException] {
                 throw
             } catch {
-                return (Get-FujiRunError (Get-FujiText 'run.startFailed' $val $_.Exception.Message))
+                return (Get-FujiRunError (Get-FujiText 'run.startFailed' $shown $_.Exception.Message))
             }
-            Write-FujiRunLog $Run ((Get-FujiText 'run.started' $val) + [string]$note)
+            Write-FujiRunLog $Run ((Get-FujiText 'run.started' $shown) + [string]$note)
             return (Get-FujiRunNext)
         }
         'CLICK_NAME' {
@@ -7248,7 +7316,7 @@ function Test-FujiWindowCondition {
 #  a changed fujikyun.ps1 is handed out, so users can tell which one they have.
 # ---------------------------------------------------------------------------------------------
 
-$script:FujiAppVersion = '2026.12.27.3'
+$script:FujiAppVersion = '2026.12.27.4'
 
 # ===== src/Vision.ps1 =====
 # ---------------------------------------------------------------------------------------------
@@ -11814,7 +11882,7 @@ function New-FujiWinIo {
         GetClipboard = { Get-FujiClipboard }
         ClipboardSeq = { (Get-FujiNativeType)::GetClipboardSequenceNumber() }
         ClipboardReady = { param($Seq) Test-FujiClipboardReady -Seq $Seq }
-        Start = { param($CommandLine) Start-FujiCommandLine -CommandLine $CommandLine }
+        Start = { param($CommandLine, $Variables) Start-FujiCommandLine -CommandLine $CommandLine -Variables $Variables }
         ClickAt = { param($X, $Y, $Kind) Invoke-FujiRobot { Invoke-FujiMouseClick -X $X -Y $Y -Kind $Kind } }
         Screenshot = { param($Path, $Full) Save-FujiScreenshot -Path $Path -Full $Full }
         ClickName = { param($Name, $WindowTitle) Invoke-FujiRobot { Invoke-FujiNameClick -Name $Name -WindowTitle $WindowTitle } }
@@ -12024,14 +12092,20 @@ function Get-FujiClipboard {
 
 # "program arguments" or "\"C:\path with spaces\prog.exe\" arguments"; documents and URLs open
 # with their app. Environment variables (%USERPROFILE% ...) are expanded like WScript's Run did.
+# Variables: environment variables for the program only ({{ARG:...}})
 function Start-FujiCommandLine {
-    param([string]$CommandLine)
+    param([string]$CommandLine, [System.Collections.IDictionary]$Variables = @{})
     $cmd = [Environment]::ExpandEnvironmentVariables($CommandLine.Trim())
     $m = [regex]::Match($cmd, '^"([^"]*)"\s*(.*)$', [System.Text.RegularExpressions.RegexOptions]::Singleline)
     if (-not $m.Success) { $m = [regex]::Match($cmd, '^(\S+)\s*(.*)$', [System.Text.RegularExpressions.RegexOptions]::Singleline) }
     $file = $m.Groups[1].Value
     $arguments = $m.Groups[2].Value
-    if ($arguments) { Start-Process -FilePath $file -ArgumentList $arguments } else { Start-Process -FilePath $file }
+    try {
+        foreach ($name in $Variables.Keys) { [Environment]::SetEnvironmentVariable($name, [string]$Variables[$name]) }
+        if ($arguments) { Start-Process -FilePath $file -ArgumentList $arguments } else { Start-Process -FilePath $file }
+    } finally {
+        foreach ($name in $Variables.Keys) { [Environment]::SetEnvironmentVariable($name, $null) }
+    }
     return ''
 }
 

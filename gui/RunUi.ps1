@@ -414,7 +414,7 @@ function New-FujiWinIo {
         GetClipboard = { Get-FujiClipboard }
         ClipboardSeq = { (Get-FujiNativeType)::GetClipboardSequenceNumber() }
         ClipboardReady = { param($Seq) Test-FujiClipboardReady -Seq $Seq }
-        Start = { param($CommandLine) Start-FujiCommandLine -CommandLine $CommandLine }
+        Start = { param($CommandLine, $Variables) Start-FujiCommandLine -CommandLine $CommandLine -Variables $Variables }
         ClickAt = { param($X, $Y, $Kind) Invoke-FujiRobot { Invoke-FujiMouseClick -X $X -Y $Y -Kind $Kind } }
         Screenshot = { param($Path, $Full) Save-FujiScreenshot -Path $Path -Full $Full }
         ClickName = { param($Name, $WindowTitle) Invoke-FujiRobot { Invoke-FujiNameClick -Name $Name -WindowTitle $WindowTitle } }
@@ -624,14 +624,20 @@ function Get-FujiClipboard {
 
 # "program arguments" or "\"C:\path with spaces\prog.exe\" arguments"; documents and URLs open
 # with their app. Environment variables (%USERPROFILE% ...) are expanded like WScript's Run did.
+# Variables: environment variables for the program only ({{ARG:...}})
 function Start-FujiCommandLine {
-    param([string]$CommandLine)
+    param([string]$CommandLine, [System.Collections.IDictionary]$Variables = @{})
     $cmd = [Environment]::ExpandEnvironmentVariables($CommandLine.Trim())
     $m = [regex]::Match($cmd, '^"([^"]*)"\s*(.*)$', [System.Text.RegularExpressions.RegexOptions]::Singleline)
     if (-not $m.Success) { $m = [regex]::Match($cmd, '^(\S+)\s*(.*)$', [System.Text.RegularExpressions.RegexOptions]::Singleline) }
     $file = $m.Groups[1].Value
     $arguments = $m.Groups[2].Value
-    if ($arguments) { Start-Process -FilePath $file -ArgumentList $arguments } else { Start-Process -FilePath $file }
+    try {
+        foreach ($name in $Variables.Keys) { [Environment]::SetEnvironmentVariable($name, [string]$Variables[$name]) }
+        if ($arguments) { Start-Process -FilePath $file -ArgumentList $arguments } else { Start-Process -FilePath $file }
+    } finally {
+        foreach ($name in $Variables.Keys) { [Environment]::SetEnvironmentVariable($name, $null) }
+    }
     return ''
 }
 

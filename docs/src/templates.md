@@ -1246,7 +1246,7 @@ CSVのフォルダを1つずつ ZIP ファイルに圧縮します（PowerShell 
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Compress-Archive -Path '{{フォルダ}}\*' -DestinationPath 'C:\RPA作業\ZIP\{{ZIP名}}.zip' -Force"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Compress-Archive -Path {{ARG:フォルダ}}\* -DestinationPath C:\RPA作業\ZIP\{{ARG:ZIP名}}.zip -Force"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「C:\RPA作業\ZIP\{{ZIP名}…」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -1290,7 +1290,7 @@ CSVの ZIP ファイルを、ZIPと同じ名前のフォルダへ1つずつ展�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Expand-Archive -Path 'C:\RPA作業\受信\{{ZIP名}}.zip' -DestinationPath 'C:\RPA作業\展開\{{ZIP名}}' -Force"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Expand-Archive -Path C:\RPA作業\受信\{{ARG:ZIP名}}.zip -DestinationPath C:\RPA作業\展開\{{ARG:ZIP名}} -Force"` |  |
 | 2 | `WAIT` 待機 | `5000` |  |
 
 **カスタマイズのポイント**
@@ -1366,7 +1366,7 @@ CSVのフォルダを、保存先の「今日の日付」フォルダへまる�
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
 | 1 | `COMMENT` コメント | `対象フォルダの、日数より前のファイルだけを保管フォルダへ移すよ` |  |
-| 2 | `RUN` アプリ起動 | `forfiles /p "{{対象フォルダ}}" /d -{{日数}} /c "cmd /c if @isdir==FALSE move @path 0x22{{保管フォルダ}}0x22"` |  |
+| 2 | `RUN` アプリ起動 | `forfiles /p "{{対象フォルダ}}" /d "-{{日数}}" /c "cmd /c if @isdir==FALSE move @path 0x22{{保管フォルダ}}0x22"` |  |
 | 3 | `WAIT` 待機 | `5000` |  |
 
 **カスタマイズのポイント**
@@ -1783,7 +1783,7 @@ CSVを画面に出さずに Excel で開き、.xlsx 形式で保存し直しま�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{元のCSV}}'); $b.SaveAs('{{保存先}}',51); $b.Close($false); $x.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:元のCSV}}); $b.SaveAs({{ARG:保存先}},51); $b.Close($false); $x.Quit()"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「{{保存先}}」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -1822,7 +1822,7 @@ CSVを画面に出さずに Excel で開き、.xlsx 形式で保存し直しま�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{ブック}}',0,$true); $b.Worksheets.Item(1).Activate(); $b.SaveAs('{{保存先}}',62); $b.Close($false); $x.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:ブック}},0,$true); $b.Worksheets.Item(1).Activate(); $b.SaveAs({{ARG:保存先}},62); $b.Close($false); $x.Quit()"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「{{保存先}}」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -3336,7 +3336,7 @@ CSVのプレゼンテーションを画面に出さずに開き、PDF で保存�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open('{{ファイル}}',-1,0,0); $s.SaveAs('{{PDF}}',32); $s.Close(); $p.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open({{ARG:ファイル}},-1,0,0); $s.SaveAs({{ARG:PDF}},32); $s.Close(); $p.Quit()"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「{{PDF}}」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -3380,7 +3380,7 @@ CSVのプレゼンテーションを画面に出さずに開き、PDF で保存�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open('{{ファイル}}',-1,0,0); $s.Export('{{書き出し先}}','png',1920,1080); $s.Close(); $p.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open({{ARG:ファイル}},-1,0,0); $s.Export({{ARG:書き出し先}},'png',1920,1080); $s.Close(); $p.Quit()"` |  |
 | 2 | `WAIT` 待機 | `15000` |  |
 | 3 | `RUN` アプリ起動 | `explorer "{{書き出し先}}"` |  |
 | 4 | `WAIT` 待機 | `1500` |  |
@@ -3465,7 +3465,7 @@ CSVのプレゼンテーションを画面に出さずに開き、いつもの�
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open('{{ファイル}}',-1,0,0); $s.PrintOptions.PrintInBackground=0; $s.PrintOut(); $s.Close(); $p.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open({{ARG:ファイル}},-1,0,0); $s.PrintOptions.PrintInBackground=0; $s.PrintOut(); $s.Close(); $p.Quit()"` |  |
 | 2 | `WAIT` 待機 | `15000` |  |
 
 **カスタマイズのポイント**
@@ -3507,7 +3507,7 @@ CSVのファイルを1つずつ、いつものアプリの「印刷」で、い�
 | 1 | `IF_START` もし〜なら | `❓ もし 「{{ファイル}}」というファイルがない なら` |  |
 | 2 | `RECORD` 結果に記録する | `🧾 結果の「結果」に ファイルがない` |  |
 | 3 | `ELSE` そうでなければ |  |  |
-| 4 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '{{ファイル}}' -Verb Print"` |  |
+| 4 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath {{ARG:ファイル}} -Verb Print"` |  |
 | 5 | `WAIT` 待機 | `8000` |  |
 | 6 | `RECORD` 結果に記録する | `🧾 結果の「結果」に 印刷へ送った` |  |
 | 7 | `IF_END` もし〜ならここまで |  |  |
@@ -3546,7 +3546,7 @@ CSVの Word 文書を画面に出さずに開き、PDF で保存します（Word
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open('{{文書}}',$false,$true); $d.SaveAs2('{{PDF}}',17); $d.Close($false); $w.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open({{ARG:文書}},$false,$true); $d.SaveAs2({{ARG:PDF}},17); $d.Close($false); $w.Quit()"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「{{PDF}}」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -3591,7 +3591,7 @@ CSVのブックを画面に出さずに開き、PDF で書き出します（Exce
 
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
-| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{ブック}}',0,$true); $b.ExportAsFixedFormat(0,'{{PDF}}'); $b.Close($false); $x.Quit()"` |  |
+| 1 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:ブック}},0,$true); $b.ExportAsFixedFormat(0,{{ARG:PDF}}); $b.Close($false); $x.Quit()"` |  |
 | 2 | `LOOP_START` 繰り返し | `🔁 「{{PDF}}」というファイルがない あいだくり返す` |  |
 | 3 | `WAIT` 待機 | `1000` |  |
 | 4 | `LOOP_END` 繰り返しここまで |  |  |
@@ -3636,7 +3636,7 @@ Word の文書を PDF にし、できあがるのを待ってから、その PDF
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
 | 1 | `SET_VAR` 変数に値を入れる | `📦 $PDF ← C:\RPA作業\PDF\{{氏名}}_通知.pdf` |  |
-| 2 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open('{{文書}}',$false,$true); $d.SaveAs2('{{$PDF}}',17); $d.Close($false); $w.Quit()"` |  |
+| 2 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open({{ARG:文書}},$false,$true); $d.SaveAs2({{ARG:$PDF}},17); $d.Close($false); $w.Quit()"` |  |
 | 3 | `LOOP_START` 繰り返し | `🔁 「{{$PDF}}」というファイルがない あいだくり返す` |  |
 | 4 | `WAIT` 待機 | `1000` |  |
 | 5 | `LOOP_END` 繰り返しここまで |  |  |
@@ -3684,7 +3684,7 @@ CSVの「ブック」を画面に出さずに開き、指定した「シート�
 | # | コマンド | 設定 | 補足 |
 | --- | --- | --- | --- |
 | 1 | `COMMENT` コメント | `既定のプリンターに送るよ。最初は部数を1にして試してね` |  |
-| 2 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{ブック}}',0,$true); $b.Worksheets.Item('{{シート}}').PrintOut([Type]::Missing,[Type]::Missing,[int]'{{部数}}'); $b.Close($false); $x.Quit()"` |  |
+| 2 | `RUN` アプリ起動 | `powershell -NoProfile -WindowStyle Hidden -Command "$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:ブック}},0,$true); $b.Worksheets.Item({{ARG:シート}}).PrintOut([Type]::Missing,[Type]::Missing,[int]{{ARG:部数}}); $b.Close($false); $x.Quit()"` |  |
 | 3 | `WAIT` 待機 | `10000` |  |
 | 4 | `RECORD` 結果に記録する | `🧾 結果の「結果」に {{シート}} を {{部数}} 部、印刷に送った` |  |
 
