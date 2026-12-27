@@ -1151,7 +1151,14 @@ function Invoke-FujiRunCommand {
     $keys = $false
     if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0) {
         $done = New-Object -TypeName 'System.Collections.Generic.List[string]'
-        foreach ($part in @(Get-FujiSendKeyPart -Text $plain -Done $done)) { [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe) }
+        foreach ($part in @(Get-FujiSendKeyPart -Text $plain -Done $done)) {
+            # {{{1}}} with "+" is {+}, a plain character
+            foreach ($m in @([regex]::Matches($part, '(?<=\{)' + $script:FujiPlaceholder.ToString() + '(?=\})') | Sort-Object Index -Descending)) {
+                $one = Expand-FujiRunText -Run $Run -Text $m.Value
+                if ($one.Length -eq 1 -and -not $script:FujiSendKeyControl.IsMatch($one)) { $part = $part.Remove($m.Index, $m.Length) }
+            }
+            [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe)
+        }
         foreach ($part in $done) { [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyControl) }
         $keys = $unsafe.Count -gt 0
     }

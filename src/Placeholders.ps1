@@ -127,8 +127,8 @@ function Test-FujiCommandOutside {
 $script:FujiSendKeyUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[+^%~(){}\[\]\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 $script:FujiSendKeyControl = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 $script:FujiSendKeyName = '(?<![\\/\w-])(?:SendKeys|SendWait)\b(?![\\/])(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)'
-# In a script of another language, or in a text: only s.SendKeys, for a folder may have the name
-$script:FujiSendKeyScript = '(?:\.|\[\W{1,2})(?:SendKeys|SendWait)\b(?![\\/])(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)'
+# In a script of another language, or in a text, a folder may have the name: a call has a "." before it or its argument after it
+$script:FujiSendKeyScript = '(?:\.\s*|\[\W{1,2}|(?:%|ForEach-Object|-MemberName)\s+["\x27]?)(?:SendKeys|SendWait)\b(?![\\/])(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)|(?<![\\/\w-])(?:SendKeys|SendWait)(?:\s*\(\s*|\s+)["\x27$]'
 
 # Whether an argument is nothing but texts written there: then only the values in it can be read as keys
 function Test-FujiSendKeyText {
@@ -164,7 +164,7 @@ function Get-FujiSendKeyPlain {
         if ($with.Count -ne 2 -or @($with | Where-Object { $_ -isnot [System.Management.Automation.Language.StringConstantExpressionAst] }).Count -gt 0) { return $null }
         $from = $with[0].Value
         # one character at a time only: "[...]", "([...])", "\+" or "~"
-        if ($regex -and $from -notmatch '^(?:\[(?:\\[^\w]|[^\]\\^\[-])+\]|\((?:\[(?:\\[^\w]|[^\]\\^\[-])+\])\)|\\[^\w]|[^\\\[\](){}.*+?^$|])$') { return $null }
+        if ($regex -and $from -notmatch '^(?:\[(?!\^)(?:\\[^\w]|[^\]\\\[-])+\]|\(\[(?!\^)(?:\\[^\w]|[^\]\\\[-])+\]\)|\\[^\w]|[^\\\[\](){}.*+?^$|])$') { return $null }
         if (-not $regex -and $from.Length -ne 1) { return $null }
         if ($with[1].Value -notmatch '^\{(?:\$0|\$&|\$1|[^\w$])\}$' -or ($with[1].Value -eq '{$1}' -and $from[0] -ne '(') -or (-not $regex -and $with[1].Value -match '\$')) { return $null }
         $steps = @(, @($regex, $from, $with[1].Value)) + $steps
@@ -198,23 +198,32 @@ function Get-FujiSendKeyPart {
     $code = Get-FujiCommandCode $Text
     if ($null -eq $code) {
         # powershell "..." is -Command as well
-        $m = [regex]::Match($Text, '^\s*"?[^"]*\bpowershell(?:\.exe)?"?\s+(?:-(?:NoProfile|NoLogo|NonInteractive|NoExit|Sta|Mta)\s+|-(?:ExecutionPolicy|WindowStyle)\s+\w+\s+)*"(?<code>(?!\s*-).*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
+        $m = [regex]::Match($Text, '^\s*"?[^"]*\bpowershell(?:\.exe)?"?\s+(?:-(?!f(?:ile)?\b|e(?:nc\w*)?\b)\w+\s+(?:[^\s"-]\S*\s+)?)*"(?<code>(?!\s*-).*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
         if (-not $m.Success) {
             if ($script:FujiPlaceholder.Replace($Text, ' ') -notmatch $script:FujiSendKeyScript) { return @() }
             # another language: SendKeys "..." with nothing but that text, up to the end of the statement
             if ($Text.Contains([string][char]0x27)) { return @($Text) }
-            $call = '(?:SendKeys|SendWait)\s*\(?\s*(?<q>""|")(?<a>[^"]*)\k<q>\s*(?:\)\s*)?(?=[,:;]|"\s*\)?\s*$|$)'
+            $call = '(?:SendKeys|SendWait)\s*\(?\s*(?<q>(?>""|"))(?<a>[^"]*)\k<q>\s*(?:\)\s*)?(?=[,:;]|"\s*\)?\s*$|$)'
             if ([regex]::Replace($Text, $call, ' ', 'Singleline, IgnoreCase') -match $script:FujiSendKeyName) { return @($Text) }
             return @([regex]::Matches($Text, $call, 'Singleline, IgnoreCase') | ForEach-Object { $_.Groups['a'].Value })
         }
         $code = $m.Groups['code'].Value
     }
     $head = $Text.Substring(0, $Text.Length - $code.Length)
-    # what is parsed has the length of the code, so the places are the same
-    $read = $script:FujiPlaceholder.Replace($code, [System.Text.RegularExpressions.MatchEvaluator] { param($m) 'P' * $m.Length })
-    $read = [regex]::Replace($read, '(?<!\\)"(\s*)$', ' $1').Replace('\"', ' "')
-    $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($read, [ref]$null, [ref]$errors)
+    # the code ends with its quote; "> C:\log.txt" may follow
+    $tail = ''
+    if ($head.EndsWith('"')) {
+        $m = [regex]::Match($code, '(?<!\\)"')
+        if ($m.Success) { $tail = $code.Substring($m.Index); $code = $code.Substring(0, $m.Index) }
+        if ($script:FujiPlaceholder.Replace($tail, ' ') -match $script:FujiSendKeyName) { return @($Text) }
+    }
+    # what is parsed has the length of the code, so the places are the same. A value may be a word or a number (1..{{2}}).
+    foreach ($fill in 'P', '1') {
+        $read = $script:FujiPlaceholder.Replace($code, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $fill * $m.Length }).Replace('\"', ' "')
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($read, [ref]$null, [ref]$errors)
+        if (@($errors).Count -eq 0) { break }
+    }
     if (@($errors).Count -gt 0) { return @($Text) }
     # values made plain characters are done
     foreach ($n in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -or $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
@@ -227,7 +236,7 @@ function Get-FujiSendKeyPart {
         if ($null -ne $Done) { $Done.Add($code.Substring($from, $size)) }
         $code = $code.Substring(0, $from) + $script:FujiPlaceholder.Replace($code.Substring($from, $size), [System.Text.RegularExpressions.MatchEvaluator] { param($m) 'P' * $m.Length }) + $code.Substring($from + $size)
     }
-    $whole = $head + $code
+    $whole = $head + $code + $tail
     $parts = @()
     $rest = $read
     foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
@@ -239,10 +248,11 @@ function Get-FujiSendKeyPart {
         # only the name of the call: the object before it may be made by another
         $rest = $rest.Remove($m.Member.Extent.StartOffset, $m.Member.Extent.Text.Length).Insert($m.Member.Extent.StartOffset, ' ' * $m.Member.Extent.Text.Length)
     }
-    # a path or a title may hold the name
+    # a path or a title may hold the name, but not where a text is read as code
+    $again = $read -match $script:FujiCommandReparse.Replace('|SendKeys|SendWait', '')
     foreach ($t in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
         $size = $t.Extent.EndOffset - $t.Extent.StartOffset
-        if ($t.Value -match '^\s*(?:SendKeys|SendWait)\s*$' -or $t.Value -match $script:FujiSendKeyScript) { continue }
+        if ($again -or $t.Value -match '^\s*(?:SendKeys|SendWait)\s*$' -or $t.Value -match $script:FujiSendKeyScript) { continue }
         if ($t -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and $t.NestedExpressions.Count -gt 0) { continue }
         $rest = $rest.Remove($t.Extent.StartOffset, $size).Insert($t.Extent.StartOffset, ' ' * $size)
     }

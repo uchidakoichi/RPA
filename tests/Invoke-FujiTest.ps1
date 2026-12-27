@@ -1797,8 +1797,23 @@ foreach ($t in @(@(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.S
         @(('powershell -File "C:\RPA SendKeys\run.ps1" "{{1}}"'), ('a[1]'), $true),
         @(('powershell -Command "Start-Process ''C:\RPA SendKeys memo\{{1}}''"'), ('a~.txt'), $true),
         @(('powershell -Command "mshta ''vbscript:s.SendKeys(k)'' ''{{1}}''"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+^%~(){}\[\]]'',''{$0}''))"'), ('A+B'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''([+^%~(){}\[\]])'',''{$1}''))"'), ('A+B'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[^+~\[\]]'',''{$0}''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); 1..{{2}} | % { $s.SendKeys(''{TAB}'') }"'), ('a [1]'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); for($i=0;$i -lt {{2}};$i++){ $s.SendKeys(''{TAB}'') }"'), ('a [1]'), $true),
+        @(('powershell -ep Bypass -w Hidden "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v'')"'), ('a [1]'), $true),
+        @(('powershell -nop -ep Bypass "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{{1}}}'')"'), ('+'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{{1}}}'')"'), ('+a'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v'')" -Verbose'), ('a [1]'), $true),
+        @(('cmd /c powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v'')" > C:\RPA\log.txt'), ('a [1]'), $true),
+        @(('powershell -Command "$k=" ''{{1}}'' "; $s=New-Object -Com WScript.Shell; $s.SendKeys($k)"'), ('a~'), $false),
+        @(('powershell -Command "iex ''New-Object -Com WScript.Shell | % SendKeys ''''{{1}}''''''"'), ('a~'), $false),
+        @(('powershell -Command "iex ''SendKeys x'' + ''{{1}}''"'), ('a~'), $false),
+        @(('mshta vbscript:Execute("With CreateObject(""WScript.Shell""):.SendKeys "":"" & ""{{1}}"":End With")'), ('a~'), $false),
         @(('notepad "{{1}}"'), ('SendKeys a~'), $true))) {
-    $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
+    $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], '3'))
     Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('run: SendKeys goes on ' + $t[0])
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: SendKeys ' + $t[0] + ' <- ' + $t[1])
 }
