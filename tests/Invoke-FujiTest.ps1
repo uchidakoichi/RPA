@@ -1770,6 +1770,22 @@ foreach ($t in @(@(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.S
         @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys.Invoke(''{{1}}'')"'), ('a~'), $false),
         @(('powershell -Command "$s=New-Object -Com WScript.Shell; Set-Clipboard ''{{1}}''; $s.SendKeys((Get-Clipboard))"'), ('a~'), $false),
         @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a' + [char]9 + 'b'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''([+~\[\]])'',''{$1}''))"'), ('A+B'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''\+'',''{+}'' -replace ''~'',''{~}'' -replace ''\['',''{[}'' -replace ''\]'',''{]}''))"'), ('A+B~'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}''.Replace(''+'',''{+}'').Replace(''~'',''{~}'').Replace(''['',''{[}'').Replace('']'',''{]}'') + ''{TAB}'')"'), ('A+B~'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}''.Replace(''+'',''{+}''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''^[+~\[\]]'',''{$0}''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''.+'',''{$0}''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(((''{{1}}'' -replace ''[+~\[\]]'',''{$0}'') -replace ''[{}]'',''''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+~\[\]]'',''{$0}'').Replace(''{~}'',''~''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $k=''{{1}}'' -replace ''[+~\[\]]'',''{$0}''; $k=$k.Trim(''{''); $s.SendKeys($k)"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''{TAB}'' * 3)"'), ('A+B'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys([string][char]9)"'), ('A+B'), $true),
+        @(('powershell -Command "Add-Type -AssemblyName System.Windows.Forms; Set-Clipboard ''{{1}}''; [Windows.Forms.SendKeys]::SendWait(''^v'')"'), ('a' + [char]9 + 'b'), $true),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.AppActivate ""{{1}}"":s.SendKeys ""^v"":close")'), ('a (1)'), $true),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys ""{{1}}"":close")'), ('a~'), $false),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):k=""{{1}}"":s.SendKeys k:close")'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+~\[\]]'',''{$0}''))"'), ('a' + [char]9 + 'b'), $false),
         @(('notepad "{{1}}"'), ('SendKeys a~'), $true))) {
     $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
     Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('run: SendKeys goes on ' + $t[0])
