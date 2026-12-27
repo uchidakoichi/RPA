@@ -1150,7 +1150,10 @@ function Invoke-FujiRunCommand {
     }
     $keys = $false
     if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0) {
-        foreach ($part in @(Get-FujiSendKeyPart $plain)) { [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe) }
+        $texts = @(Get-FujiSendKeyPart $plain)
+        # a tab or the like is a key as well
+        if ($texts.Count -gt 0) { [void](Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyControl) }
+        foreach ($part in $texts) { [void](Expand-FujiRunText -Run $Run -Text $part -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe) }
         $keys = $unsafe.Count -gt 0
     }
     $climbs = $false

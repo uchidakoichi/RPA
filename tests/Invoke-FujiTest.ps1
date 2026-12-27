@@ -1759,6 +1759,17 @@ foreach ($t in @(@(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.S
         @(('powershell -Command $s.SendKeys(''{{1}}'')'), ('a~'), $false),
         @(('mshta vbscript:CreateObject("WScript.Shell").SendKeys("{{1}}")(close)'), ('a~'), $false),
         @(('powershell -File C:\t\SendKeys.ps1 "{{1}}"'), ('a~'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+~\[\]]'',''{$0}''))"'), ('A+B~[1]'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $k=''{{1}}'' -replace ''[+~\[\]]'',''{$0}''; $s.SendKeys($k)"'), ('A+B'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+]'',''{$0}''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+~\[\]]'',''$0''))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+~\[\]]'',''{$0}'') + ''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v''); "'), ('a [1]'), $true),
+        @(('powershell -NoProfile "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v'')"'), ('a [1]'), $true),
+        @(('powershell -NoProfile "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys.Invoke(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; Set-Clipboard ''{{1}}''; $s.SendKeys((Get-Clipboard))"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a' + [char]9 + 'b'), $false),
         @(('notepad "{{1}}"'), ('SendKeys a~'), $true))) {
     $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
     Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('run: SendKeys goes on ' + $t[0])

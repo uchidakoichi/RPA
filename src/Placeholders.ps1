@@ -125,7 +125,19 @@ function Test-FujiCommandOutside {
 
 # SendKeys reads these as keys ("~" is Enter)
 $script:FujiSendKeyUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[+^%~(){}\[\]]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
-$script:FujiSendKeyName = '(?<![\\/\w-])(?:SendKeys|SendWait)\b(?!\.\w)'
+$script:FujiSendKeyControl = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+$script:FujiSendKeyName = '(?<![\\/\w-])(?:SendKeys|SendWait)\b(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)'
+
+# Whether an argument is nothing but texts written there: then only the values in it can be read as keys
+function Test-FujiSendKeyText {
+    param($Ast)
+    foreach ($n in $Ast.FindAll({ param($n) $true }, $true)) {
+        if ($n -is [System.Management.Automation.Language.VariableExpressionAst]) { if ($n.VariablePath.UserPath -notmatch '^(?:true|false|null)$') { return $false } }
+        elseif ($n -is [System.Management.Automation.Language.BinaryExpressionAst]) { if ([string]$n.Operator -notmatch '^(?:Plus|Ireplace|Creplace)$') { return $false } }
+        elseif ($n.GetType().Name -notmatch '^(?:StringConstantExpression|ExpandableStringExpression|ConstantExpression|ParenExpression|Pipeline|CommandExpression|ArrayLiteral)Ast$') { return $false }
+    }
+    return $true
+}
 
 # The parts of a RUN whose values SendKeys reads: what is within SendKeys( ), or the whole line when that is not certain
 # (a variable, a script of another language). Nothing for a line without SendKeys.
@@ -133,25 +145,44 @@ function Get-FujiSendKeyPart {
     param([AllowEmptyString()][string]$Text)
     if ($script:FujiPlaceholder.Replace($Text, ' ') -notmatch $script:FujiSendKeyName) { return @() }
     $code = Get-FujiCommandCode $Text
-    if ($null -eq $code) { return @($Text) }
+    if ($null -eq $code) {
+        # powershell "..." is -Command as well
+        $m = [regex]::Match($Text, '^\s*"?[^"]*\bpowershell(?:\.exe)?"?\s+(?:-(?:NoProfile|NoLogo|NonInteractive|NoExit|Sta|Mta)\s+|-(?:ExecutionPolicy|WindowStyle)\s+\w+\s+)*"(?<code>(?!\s*-).*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
+        if (-not $m.Success) { return @($Text) }
+        $code = $m.Groups['code'].Value
+    }
+    $head = $Text.Substring(0, $Text.Length - $code.Length)
     # what is parsed has the length of the code, so the places are the same
-    $read = $script:FujiPlaceholder.Replace($code, [System.Text.RegularExpressions.MatchEvaluator] { param($m) 'P' * $m.Length }).Replace('\"', ' "')
-    $read = [regex]::Replace($read, '(?<!\s)"(\s*)$', ' $1')
+    $read = $script:FujiPlaceholder.Replace($code, [System.Text.RegularExpressions.MatchEvaluator] { param($m) 'P' * $m.Length })
+    $read = [regex]::Replace($read, '(?<!\\)"(\s*)$', ' $1').Replace('\"', ' "')
     $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($read, [ref]$null, [ref]$errors)
     if (@($errors).Count -gt 0) { return @($Text) }
+    # '{{1}}' -replace '[+~\[\]]','{$0}' makes plain characters of them: the values there are done
+    foreach ($b in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and [string]$n.Operator -match '^[IC]replace$' -and $n.Right -is [System.Management.Automation.Language.ArrayLiteralAst] }, $true)) {
+        $with = @($b.Right.Elements)
+        if ($with.Count -ne 2 -or @($with | Where-Object { $_ -isnot [System.Management.Automation.Language.StringConstantExpressionAst] }).Count -gt 0 -or $with[1].Value -notmatch '^\{\$(?:0|&)\}$') { continue }
+        $from = $b.Right.Extent.StartOffset
+        if ($script:FujiPlaceholder.IsMatch($code.Substring($from, $b.Right.Extent.EndOffset - $from)) -or -not (Test-FujiSendKeyText $b.Left)) { continue }
+        try { $all = @('+', '^', '%', '~', '(', ')', '{', '}', '[', ']' | Where-Object { $script:FujiPowerShellUnsafe.IsMatch($_) -or [regex]::Replace($_, $with[0].Value, 'x') -eq 'x' }).Count -eq 10 } catch { $all = $false }
+        if (-not $all) { continue }
+        $from = $b.Left.Extent.StartOffset
+        $size = $b.Left.Extent.EndOffset - $from
+        $code = $code.Substring(0, $from) + $script:FujiPlaceholder.Replace($code.Substring($from, $size), [System.Text.RegularExpressions.MatchEvaluator] { param($m) 'P' * $m.Length }) + $code.Substring($from + $size)
+    }
+    $whole = $head + $code
     $parts = @()
     $rest = $read
     foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
         if ($m.Member.Extent.Text -notmatch '^\W?(?:SendKeys|SendWait)\W?$' -and -not ($m.Member.Extent.Text -match '^\W?Send\W?$' -and $m.Expression.Extent.Text -match 'SendKeys\]$')) { continue }
         foreach ($a in @($m.Arguments | Where-Object { $null -ne $_ })) {
-            if ($null -ne $a.Find({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -notmatch '^(?:true|false|null)$' }, $true)) { return @($Text) }
+            if (-not (Test-FujiSendKeyText $a)) { return @($whole) }
             $parts += $code.Substring($a.Extent.StartOffset, $a.Extent.EndOffset - $a.Extent.StartOffset)
         }
         # only the name of the call: the object before it may be made by another
         $rest = $rest.Remove($m.Member.Extent.StartOffset, $m.Member.Extent.Text.Length).Insert($m.Member.Extent.StartOffset, ' ' * $m.Member.Extent.Text.Length)
     }
-    if (($rest -replace 'SendKeys\]', '') -match $script:FujiSendKeyName) { return @($Text) }
+    if (($rest -replace 'SendKeys\]', '') -match $script:FujiSendKeyName) { return @($whole) }
     return $parts
 }
 
