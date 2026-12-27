@@ -1661,7 +1661,7 @@ foreach ($t in @(@('cmd /c echo {{ARG:1}}', 'validate.runArgPlace'), @('powershe
         @('powershell -Command "x \"it''s {{ARG:1}}\""', ''), @('cmd /c powershell.exe -NoProfile -c x {{ARG:1}}', ''), @('powershell -Command "x ''a'' {{ARG:1}}"', ''),
         @('powershell -Command "cmd /c mkdir C:\Z\{{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "iex {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "& C:\a.bat {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "(New-Object -ComObject WScript.Shell).Run({{ARG:1}})"', 'validate.runArgShell'),
         @('powershell -Command "(New-Object -ComObject WScript.Shell).CreateShortcut({{ARG:cmd}})"', ''), @('powershell -Command "x \"$(Split-Path -Leaf ''{{ARG:1}}'')\""', 'validate.runArgQuote'), @('powershell -Command "x \"$(Split-Path -Leaf {{ARG:1}}) it''s\" {{ARG:1}}"', ''),
-        @('powershell -Command "x -Path:{{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x C:\a={{ARG:1}}.zip"', ''),
+        @('powershell -Command "x -Path:{{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x C:\a={{ARG:1}}.zip"', ''), @('powershell -Command "$s.SendKeys({{ARG:1}})"', 'validate.runArgShell'), @('powershell -Command "[System.Windows.Forms.SendKeys]::SendWait({{ARG:1}})"', 'validate.runArgShell'),
         @('powershell -Command "$x.Open(C:\a\{{ARG:1}}.xlsx)"', 'validate.runArgJoin'), @('powershell -Command "$f={{ARG:1}}\a.xlsx; x $f"', 'validate.runArgJoin'), @('powershell -Command "$f = C:\a\{{ARG:1}}"', 'validate.runArgJoin'), @('powershell -Command "x ({{ARG:1}}\a)"', 'validate.runArgJoin'), @('powershell -Command "$f=Get-Item {{ARG:1}}\a.xlsx; $g={{ARG:1}}"', ''), @('powershell -Command "$x.Open({{ARG:1}}\{{ARG:2}})"', 'validate.runArgJoin'), @('powershell -Command "$x.Open(\"C:\a b\{{ARG:1}}.xlsx\",{{ARG:2}})"', ''), @('powershell -Command "$x.Open((Get-Item C:\a\{{ARG:1}}.xlsx))"', ''), @('powershell -Command "$x.Open(''C:\a\'' + {{ARG:1}} + ''.xlsx'')"', ''), @('notepad.exe', ''))) {
     Assert-Equal $t[1] (Get-FujiCommandArgumentError $t[0]) ('run arg: check of ' + $t[0])
     $want = ''
@@ -1725,6 +1725,8 @@ foreach ($t in @(@('$x=New-Object -ComObject Excel.Application; $b=$x.Workbooks.
         @('$s=New-Object -Com WScript.Shell; $s.PSObject.Methods[''Run''].Invoke({{ARG:1}})', '1', $false),
         @('$s=[Activator]::CreateInstance([type]::GetTypeFromProgID(''WScript.Shell'')); $s.CreateShortcut({{ARG:1}})', '1', $false),
         @('$f=(New-Object -Com Shell.Application).NameSpace({{ARG:1}}); $f.Items() | % { $f.GetDetailsOf($_, 27) }', '1', $true),
+        @('$l=(New-Object -Com WScript.Shell).CreateShortcut([Environment]::GetFolderPath(''MyDocuments'') + ''\'' + [IO.Path]::GetFileName({{ARG:1}}).Replace(''.xlsx'',''.lnk'')); $l.TargetPath={{ARG:1}}; $l.Save()', '1', $true),
+        @('Add-Type -AssemblyName Microsoft.VisualBasic; [void][Microsoft.VisualBasic.Interaction]::Shell(''C:\tools\run '' + {{ARG:1}})', '1', $false),
         @('$h=@{ComObject=''Schedule.Service''}; $s=New-Object @h; $s.Connect({{ARG:1}})', '1', $false))) {
     $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@('C:\in\A&B', $t[1], 'z'))
     [void](Invoke-FujiRun -Run $run)

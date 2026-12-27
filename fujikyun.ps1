@@ -4059,7 +4059,7 @@ function Get-FujiCommandUnsafePattern {
 # text, so no character of the value is code, and the value stays one argument.
 $script:FujiCommandArgument = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('\{\{\s*ARG:([^{}]+)\}\}', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 # What reads a text as a command once more: there a value would be code again
-$script:FujiCommandReparse = '(?<![\w-])(?:cmd|powershell|pwsh|cscript|mshta|bash|wsl|forfiles|iex|icm|Invoke-Expression|Invoke-Command)(?:\.exe)?(?![\w-])|(?<![\w-])wscript(?!\.Shell)(?![\w-])|\bcomspec\b|ScriptBlock\]?::Create|\b(?:InvokeScript|ExpandString)\b|\.(?:Run|Exec|ShellExecute)\s*\(|\.(?:bat|cmd)(?!\w)'
+$script:FujiCommandReparse = '(?<![\w-])(?:cmd|powershell|pwsh|cscript|mshta|bash|wsl|forfiles|iex|icm|Invoke-Expression|Invoke-Command)(?:\.exe)?(?![\w-])|(?<![\w-])wscript(?!\.Shell)(?![\w-])|\bcomspec\b|ScriptBlock\]?::Create|\b(?:InvokeScript|ExpandString|SendKeys|SendWait)\b|\.(?:Run|Exec|ShellExecute)\s*\(|\.(?:bat|cmd)(?!\w)'
 # forfiles turns 0x26 into "&" before it starts its command
 $script:FujiForfilesUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('0x[0-9a-f]{2}', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
 
@@ -4106,7 +4106,7 @@ function Get-FujiCommandOpenCode {
 # cmd reads "&" once more. PowerShell's own parser finds the commands; only when each is known does this say "no".
 $script:FujiCommandOwn = '^(?:(?:Add|Clear|Close|Compare|Compress|Convert|ConvertFrom|ConvertTo|Copy|Expand|Export|ForEach|Format|Get|Group|Import|Join|Measure|Move|New|Out|Read|Remove|Rename|Resolve|Select|Set|Sort|Split|Start|Stop|Tee|Test|Wait|Where|Write)-[A-Za-z]+|Invoke-(?:Item|WebRequest|RestMethod)|[%?]|foreach|where)$'
 # What New-Object -ComObject may make. The two shells can start a program, so only these members of a line with one are known.
-$script:FujiCommandShell = '^(?:CreateShortcut|TargetPath|WorkingDirectory|Description|IconLocation|WindowStyle|Hotkey|Save|SpecialFolders|Popup|AppActivate|SendKeys|NameSpace|ParseName|GetDetailsOf|CopyHere|MoveHere|Items?|Count|Length|Name|FullName|BaseName|Extension|Path|Self|Title)$'
+$script:FujiCommandShell = '^(?:CreateShortcut|TargetPath|WorkingDirectory|Description|IconLocation|WindowStyle|Hotkey|Save|SpecialFolders|Popup|AppActivate|ExpandEnvironmentStrings|NameSpace|ParseName|GetDetailsOf|CopyHere|MoveHere|Items?|Count|Length|Name|FullName|BaseName|Extension|Path|Self|Title|IsFolder|IsLink|Size|Type|ModifyDate|LastWriteTime|CreationTime|Directory|DirectoryName|Parent|Replace|Trim|TrimStart|TrimEnd|Split|Substring|ToString|ToUpper|ToLower|StartsWith|EndsWith|Contains|IndexOf)$'
 $script:FujiCommandCom = '^(?:(?:Excel|Word|PowerPoint|Outlook)\.Application|WScript\.Shell|Shell\.Application|Scripting\.\w+|ADODB\.\w+)$'
 function Test-FujiCommandOutside {
     param([AllowEmptyString()][string]$Code)
@@ -4144,8 +4144,8 @@ function Test-FujiCommandOutside {
     # .'Run'( ), .$name( ) and .Run.Invoke( ); the arguments of a shortcut go to a program as well
     $shell = $text -match '\bShell\.Application|\bWScript\.Shell'
     foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true)) {
-        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|ShellExecute|InvokeMember|Arguments)$') { return $true }
-        if ($shell -and $m.Member.Value -notmatch $script:FujiCommandShell) { return $true }
+        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|Shell|ShellExecute|InvokeMember|Arguments)$') { return $true }
+        if ($shell -and -not $m.Static -and $m.Member.Value -notmatch $script:FujiCommandShell) { return $true }
     }
     return $false
 }
