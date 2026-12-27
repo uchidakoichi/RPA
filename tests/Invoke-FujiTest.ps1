@@ -1740,6 +1740,28 @@ foreach ($t in @(@('x -f y', 'a&calc', $false), @('x', 'a&calc', $false), @('x -
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: a value before -Command ' + $t[0] + ' ' + $t[1])
 }
+foreach ($t in @(@(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('A+B'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a' + [char]9 + 'b'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('a [1]'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{1}}'')"'), ('abc-1'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys(''{{{1}}}'')"'), ('TAB 3'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $k=''{{1}}''; $s.SendKeys($k)"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; [void]$s.AppActivate(''{{1}}''); $s.SendKeys(''^v'')"'), ('a [1]'), $true),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.''SendKeys''(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys.Invoke(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s | % SendKeys ''{{1}}''"'), ('a~'), $false),
+        @(('powershell -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(''{{1}}'')"'), ('a~'), $false),
+        @(('powershell -Command "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::Send(''{{1}}'')"'), ('a~'), $false),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys ""{{1}}"":close")'), ('a~'), $false),
+        @(('explorer "C:\RPA SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\1. SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\1.SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\[SendKeys]\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\100% SendKeys\{{1}}"'), ('a+(1).xlsx'), $true), @(('explorer "C:\RPA\1. SendKeys memo\{{1}}"'), ('a+(1).xlsx'), $true),
+        @(('powershell -File C:\t\SendKeys.ps1 "{{1}}"'), ('a~'), $true),
+        @(('notepad "{{1}}"'), ('x.SendKeys a~'), $true))) {
+    $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
+    Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('run: SendKeys goes on ' + $t[0])
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run: SendKeys ' + $t[0] + ' <- ' + $t[1])
+}
 $run = New-TestRun -Steps @(, @('RUN', 'forfiles -p C:\in -c "cmd /c move @path 0x22{{1}}0x22"')) -Rows @(, [string[]]@('a0x26calc', 'z'))
 [void](Invoke-FujiRun -Run $run)
 Assert-Equal '' (Get-FakeCall 'START') 'run: forfiles with -c'

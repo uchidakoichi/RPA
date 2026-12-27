@@ -1148,6 +1148,11 @@ function Invoke-FujiRunCommand {
         # two values, or a value and the step, may make the 0x26
         if ($unsafe.Count -eq 0 -and $script:FujiForfilesUnsafe.Matches($all).Count -gt $script:FujiForfilesUnsafe.Matches($script:FujiPlaceholder.Replace($made, ' ')).Count) { $unsafe.Add((Format-FujiShort $all 80)) }
     }
+    $keys = $false
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $script:FujiPlaceholder.Replace($plain, ' ') -match $script:FujiSendKeyCall) {
+        [void](Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe)
+        $keys = $unsafe.Count -gt 0
+    }
     $climbs = $false
     $shown = $val
     if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }
@@ -1227,6 +1232,7 @@ function Invoke-FujiRunCommand {
                 $whyKey = 'run.runUnsafe'
                 if ([object]::ReferenceEquals($unsafePattern, $script:FujiPowerShellUnsafe)) { $whyKey = 'run.runUnsafePs' }
                 if ($climbs) { $whyKey = 'run.runClimbs' }
+                if ($keys) { $whyKey = 'run.runSendKeys' }
                 $why = Get-FujiText $whyKey ($unsafe -join ([string][char]0x3001))
                 if ($reparse) { $why = (Get-FujiText 'validate.runArgShell') + ' ' + $unsafe[0] }
                 Write-FujiRunLog $Run ([string][char]0x26A0 + ' ' + $why) 'error'

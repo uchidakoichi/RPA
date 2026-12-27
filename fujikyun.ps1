@@ -4151,6 +4151,11 @@ function Test-FujiCommandOutside {
     return $false
 }
 
+# SendKeys reads these as keys ("~" is Enter; a tab is one too). "[" and "]" are typed as they are.
+$script:FujiSendKeyUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[+^%~(){}\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+# A RUN that calls SendKeys: no value of the line may hold a key. Which value gets there is not looked into.
+$script:FujiSendKeyCall = '(?:\.|\[|(?:%|ForEach-Object|-MemberName)\s+)["\x27]?(?:SendKeys|SendWait)\b(?!\]?[\\/])'
+
 # Whether a word of PowerShell begins here ("C:\a={{ARG:1}}" goes on with one)
 function Test-FujiCommandWordStart {
     param([AllowEmptyString()][string]$Before)
@@ -5605,6 +5610,11 @@ function Invoke-FujiRunCommand {
         # two values, or a value and the step, may make the 0x26
         if ($unsafe.Count -eq 0 -and $script:FujiForfilesUnsafe.Matches($all).Count -gt $script:FujiForfilesUnsafe.Matches($script:FujiPlaceholder.Replace($made, ' ')).Count) { $unsafe.Add((Format-FujiShort $all 80)) }
     }
+    $keys = $false
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $script:FujiPlaceholder.Replace($plain, ' ') -match $script:FujiSendKeyCall) {
+        [void](Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiSendKeyUnsafe)
+        $keys = $unsafe.Count -gt 0
+    }
     $climbs = $false
     $shown = $val
     if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }
@@ -5684,6 +5694,7 @@ function Invoke-FujiRunCommand {
                 $whyKey = 'run.runUnsafe'
                 if ([object]::ReferenceEquals($unsafePattern, $script:FujiPowerShellUnsafe)) { $whyKey = 'run.runUnsafePs' }
                 if ($climbs) { $whyKey = 'run.runClimbs' }
+                if ($keys) { $whyKey = 'run.runSendKeys' }
                 $why = Get-FujiText $whyKey ($unsafe -join ([string][char]0x3001))
                 if ($reparse) { $why = (Get-FujiText 'validate.runArgShell') + ' ' + $unsafe[0] }
                 Write-FujiRunLog $Run ([string][char]0x26A0 + ' ' + $why) 'error'
@@ -7068,7 +7079,7 @@ function Test-FujiWindowPlacementVisible {
 
 $script:FujiText = $null
 # Raised whenever fujikyun_ja.json gets texts the scripts need: an older file is reported at start
-$script:FujiTextVersion = 22
+$script:FujiTextVersion = 23
 
 # Reads a UTF-8 file strictly: bytes that are not UTF-8 (for example a file saved as Shift_JIS)
 # throw instead of turning into replacement characters. A UTF-8 BOM is accepted and dropped.
@@ -7437,7 +7448,7 @@ function Test-FujiWindowCondition {
 #  a changed fujikyun.ps1 is handed out, so users can tell which one they have.
 # ---------------------------------------------------------------------------------------------
 
-$script:FujiAppVersion = '2026.12.27.4'
+$script:FujiAppVersion = '2026.12.27.5'
 
 # ===== src/Vision.ps1 =====
 # ---------------------------------------------------------------------------------------------
