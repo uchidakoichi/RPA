@@ -6157,7 +6157,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 48px; padding-top: 12
 <hr>
 <h2 id="202612273">2026.12.27.3</h2>
 <p><strong>直したこと</strong></p>
-<ul><li>「アプリ起動」: PowerShell の <code>Join-Path</code> や <code>Combine</code> でフォルダとつなぐ値に <code>..</code> があり、書いてあるフォルダの外を指すときも、その行を実行しないようにしました（括弧が入れ子のときや <code>$env:TEMP</code> などのときに、見逃していました）。パスをつなぐ PowerShell の行では、<code>C:\a\..\b.txt</code> のような <code>..</code> の入ったフルパスも止まることがあります。<code>..</code> の無いパスに直してください。</li><li>「アプリ起動」: <code>cmd /c del/q 名前_{{1}}</code> のように、オプションを空白なしで付けたときも、値の <code>*</code> <code>?</code> と別のパスを止めます。</li><li>「Excelのセルに書く」: 式に差し込む値が、<code>'4月 分'!B2:B10</code>（引用符の付いたシート名）や <code>1:5</code>（行の範囲）のときも書けるようにしました。</li></ul>
+<ul><li>「アプリ起動」: PowerShell の <code>Join-Path</code> や <code>Combine</code> でフォルダとつなぐ値に <code>..</code> があり、書いてあるフォルダの外を指すときも、その行を実行しないようにしました（括弧が入れ子のときや <code>$env:TEMP</code> などのときに、見逃していました）。パスをつなぐ PowerShell の行では、<code>C:\a\..\b.txt</code> のような <code>..</code> の入ったフルパスも止まることがあります。<code>..</code> の無いパスに直してください。</li><li>「アプリ起動」: <code>cmd /c del/q 名前_{{1}}</code> のように、オプションを空白なしで付けたときも、値の <code>*</code> <code>?</code> と別のパスを止めます。</li><li>「Excelのセルに書く」: 式に差し込む値が、<code>'4月 分'!B2:B10</code> のように引用符の付いたシート名のときも書けるようにしました。</li></ul>
 <hr>
 <h2 id="202612272">2026.12.27.2</h2>
 <p><strong>直したこと（差し込んだ値で、書いてある場所や相手の外に広がらないように）</strong></p>
