@@ -4106,7 +4106,7 @@ function Get-FujiCommandOpenCode {
 # cmd reads "&" once more. PowerShell's own parser finds the commands; only when each is known does this say "no".
 $script:FujiCommandOwn = '^(?:(?:Add|Clear|Close|Compare|Compress|Convert|ConvertFrom|ConvertTo|Copy|Expand|Export|ForEach|Format|Get|Group|Import|Join|Measure|Move|New|Out|Read|Remove|Rename|Resolve|Select|Set|Sort|Split|Start|Stop|Tee|Test|Wait|Where|Write)-[A-Za-z]+|Invoke-(?:Item|WebRequest|RestMethod)|[%?]|foreach|where)$'
 # What New-Object -ComObject may make. The two shells can start a program, so only these members of a line with one are known.
-$script:FujiCommandShell = '^(?:CreateShortcut|TargetPath|WorkingDirectory|Description|IconLocation|WindowStyle|Hotkey|Save|SpecialFolders|Popup|AppActivate|ExpandEnvironmentStrings|NameSpace|ParseName|GetDetailsOf|CopyHere|MoveHere|Items?|Count|Length|Name|FullName|BaseName|Extension|Path|Self|Title|IsFolder|IsLink|Size|Type|ModifyDate|LastWriteTime|CreationTime|Directory|DirectoryName|Parent|Replace|Trim|TrimStart|TrimEnd|Split|Substring|ToString|ToUpper|ToLower|StartsWith|EndsWith|Contains|IndexOf)$'
+$script:FujiCommandShell = '^(?:CreateShortcut|TargetPath|WorkingDirectory|Description|IconLocation|WindowStyle|Hotkey|Save|SpecialFolders|Popup|AppActivate|NameSpace|ParseName|GetDetailsOf|CopyHere|MoveHere|Items?|Count|Length|Name|FullName|BaseName|Extension|Path|Self|Title|IsFolder|IsLink|Size|Type|ModifyDate|LastWriteTime|CreationTime|Directory|DirectoryName|Parent|Replace|Trim|TrimStart|TrimEnd|Split|Substring|ToString|ToUpper|ToLower|StartsWith|EndsWith|Contains|IndexOf)$'
 $script:FujiCommandCom = '^(?:(?:Excel|Word|PowerPoint|Outlook)\.Application|WScript\.Shell|Shell\.Application|Scripting\.\w+|ADODB\.\w+)$'
 function Test-FujiCommandOutside {
     param([AllowEmptyString()][string]$Code)
@@ -4141,10 +4141,11 @@ function Test-FujiCommandOutside {
             }
         }
     }
-    # .'Run'( ), .$name( ) and .Run.Invoke( ); the arguments of a shortcut go to a program as well
+    # .'Run'( ), .$name( ) and .Run.Invoke( ); the arguments of a shortcut go to a program as well.
+    # ExpandEnvironmentStrings reads %x% after the check of paths.
     $shell = $text -match '\bShell\.Application|\bWScript\.Shell'
     foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true)) {
-        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|Shell|ShellExecute|InvokeMember|Arguments)$') { return $true }
+        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|Shell|ShellExecute|InvokeMember|CallByName|LateCall|LateGet|Arguments|ExpandEnvironment\w+)$') { return $true }
         if ($shell -and -not $m.Static -and $m.Member.Value -notmatch $script:FujiCommandShell) { return $true }
     }
     return $false

@@ -1727,6 +1727,9 @@ foreach ($t in @(@('$x=New-Object -ComObject Excel.Application; $b=$x.Workbooks.
         @('$f=(New-Object -Com Shell.Application).NameSpace({{ARG:1}}); $f.Items() | % { $f.GetDetailsOf($_, 27) }', '1', $true),
         @('$l=(New-Object -Com WScript.Shell).CreateShortcut([Environment]::GetFolderPath(''MyDocuments'') + ''\'' + [IO.Path]::GetFileName({{ARG:1}}).Replace(''.xlsx'',''.lnk'')); $l.TargetPath={{ARG:1}}; $l.Save()', '1', $true),
         @('Add-Type -AssemblyName Microsoft.VisualBasic; [void][Microsoft.VisualBasic.Interaction]::Shell(''C:\tools\run '' + {{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; [Microsoft.VisualBasic.Interaction]::CallByName($s,''Run'',''Method'',@({{ARG:1}}))', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; Get-Item ($s.ExpandEnvironmentStrings({{ARG:1}}))', '1', $false),
+        @('Get-Item ([Environment]::ExpandEnvironmentVariables({{ARG:1}}))', '1', $false),
         @('$h=@{ComObject=''Schedule.Service''}; $s=New-Object @h; $s.Connect({{ARG:1}})', '1', $false))) {
     $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@('C:\in\A&B', $t[1], 'z'))
     [void](Invoke-FujiRun -Run $run)
