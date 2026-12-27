@@ -1721,12 +1721,16 @@ foreach ($t in @(@('$x=New-Object -ComObject Excel.Application; $b=$x.Workbooks.
         @('$s=New-Object -Com WScript.Shell; [void]$s.GetType().InvokeMember(''Run'',256,$null,$s,@({{ARG:1}}))', '1', $false),
         @('$l=(New-Object -Com WScript.Shell).CreateShortcut(''C:\a.lnk''); $l.TargetPath=''C:\tools\run''; $l.Arguments={{ARG:1}}; $l.Save()', '1', $false),
         @('Get-ChildItem {{ARG:1}} | ForEach-Object -Process { $_.Name }', '1', $true),
-        @('$h=@{ComObject=Schedule.Service''}; $s=New-Object @h; $s.Connect({{ARG:1}})', '1', $false))) {
+        @('$s=New-Object -Com WScript.Shell; @($s).ForEach(''Run'', {{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; $s.PSObject.Methods[''Run''].Invoke({{ARG:1}})', '1', $false),
+        @('$s=[Activator]::CreateInstance([type]::GetTypeFromProgID(''WScript.Shell'')); $s.CreateShortcut({{ARG:1}})', '1', $false),
+        @('$f=(New-Object -Com Shell.Application).NameSpace({{ARG:1}}); $f.Items() | % { $f.GetDetailsOf($_, 27) }', '1', $true),
+        @('$h=@{ComObject=''Schedule.Service''}; $s=New-Object @h; $s.Connect({{ARG:1}})', '1', $false))) {
     $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@('C:\in\A&B', $t[1], 'z'))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: the line with its values ' + $t[0])
 }
-foreach ($t in @(@('x -f y', 'a&calc', $false), @('x', 'a&calc', $false), @('x -f y', 'a', $true))) {
+foreach ($t in @(@('x -f y', 'a&calc', $false), @('x', 'a&calc', $false), @('x -f y', 'a', $false), @('x', 'a', $true))) {
     $run = New-TestRun -Steps @(, @('RUN', 'powershell -WorkingDirectory "C:\{{1}}" -Command "& C:\tools\run {{ARG:2}}"')) -Rows @(, [string[]]@($t[0], $t[1], 'z'))
     [void](Invoke-FujiRun -Run $run)
     Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: a value before -Command ' + $t[0] + ' ' + $t[1])

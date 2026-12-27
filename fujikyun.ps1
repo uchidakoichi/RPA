@@ -4105,7 +4105,8 @@ function Get-FujiCommandOpenCode {
 # Whether the code may start a program outside PowerShell (& C:\tools\run {{ARG:1}}). That may be a batch file, for which
 # cmd reads "&" once more. PowerShell's own parser finds the commands; only when each is known does this say "no".
 $script:FujiCommandOwn = '^(?:(?:Add|Clear|Close|Compare|Compress|Convert|ConvertFrom|ConvertTo|Copy|Expand|Export|ForEach|Format|Get|Group|Import|Join|Measure|Move|New|Out|Read|Remove|Rename|Resolve|Select|Set|Sort|Split|Start|Stop|Tee|Test|Wait|Where|Write)-[A-Za-z]+|Invoke-(?:Item|WebRequest|RestMethod)|[%?]|foreach|where)$'
-# What New-Object -ComObject may make; the ways of these to start a program are refused by name
+# What New-Object -ComObject may make. The two shells can start a program, so only these members of a line with one are known.
+$script:FujiCommandShell = '^(?:CreateShortcut|TargetPath|WorkingDirectory|Description|IconLocation|WindowStyle|Hotkey|Save|SpecialFolders|Popup|AppActivate|SendKeys|NameSpace|ParseName|GetDetailsOf|CopyHere|MoveHere|Items?|Count|Length|Name|FullName|BaseName|Extension|Path|Self|Title)$'
 $script:FujiCommandCom = '^(?:(?:Excel|Word|PowerPoint|Outlook)\.Application|WScript\.Shell|Shell\.Application|Scripting\.\w+|ADODB\.\w+)$'
 function Test-FujiCommandOutside {
     param([AllowEmptyString()][string]$Code)
@@ -4113,7 +4114,7 @@ function Test-FujiCommandOutside {
     if (($Code -replace '^\s*"', '' -replace '"\s*$', '') -match '(?<!\\)"|\\\\"') { return $true }
     # Code is the line with its plain values in it, for one may name a program. One that is not in yet is an unknown word.
     $text = $script:FujiPlaceholder.Replace($script:FujiCommandArgument.Replace(($Code -replace '"\s*$', ''), '$${env:FUJIKYUN_ARG}'), 'fujikyun_value').Replace('\"', '"')
-    if ($text -match 'Diagnostics\.Process|\bProcess(?:StartInfo)?\]|Win32_Process|ScheduledTask') { return $true }
+    if ($text -match 'Diagnostics\.Process|\bProcess(?:StartInfo)?\]|Win32_Process|ScheduledTask|Activator|FromProgID|FromCLSID') { return $true }
     $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
     if (@($errors).Count -gt 0) { return $true }
@@ -4141,8 +4142,10 @@ function Test-FujiCommandOutside {
         }
     }
     # .'Run'( ), .$name( ) and .Run.Invoke( ); the arguments of a shortcut go to a program as well
+    $shell = $text -match '\bShell\.Application|\bWScript\.Shell'
     foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true)) {
         if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|ShellExecute|InvokeMember|Arguments)$') { return $true }
+        if ($shell -and $m.Member.Value -notmatch $script:FujiCommandShell) { return $true }
     }
     return $false
 }
@@ -5587,9 +5590,9 @@ function Invoke-FujiRunCommand {
     }
     $reparse = $false
     if ($handed.Count -gt 0) {
-        # a plain value may name what reads the line again
-        if ($unsafe.Count -eq 0 -and [string](Get-FujiCommandCode $val) -match $script:FujiCommandReparse) { $reparse = $true; $unsafe.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $plain) 80)) }
-        if ($unsafe.Count -eq 0 -and ($null -eq (Get-FujiCommandCode $val) -or (Test-FujiCommandOutside (Get-FujiCommandCode $val)))) {
+        # a plain value may name what reads the line again, or hide where the code begins
+        if ($unsafe.Count -eq 0 -and ($null -eq (Get-FujiCommandCode $val) -or (Get-FujiCommandCode $val) -match $script:FujiCommandReparse)) { $reparse = $true; $unsafe.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $plain) 80)) }
+        if ($unsafe.Count -eq 0 -and (Test-FujiCommandOutside (Get-FujiCommandCode $val))) {
             foreach ($name in @($made.Names.Keys)) { [void](Expand-FujiRunText -Run $Run -Text $made.Names[$name] -Unsafe $unsafe -UnsafePattern $script:FujiCommandUnsafe) }
             if ($unsafe.Count -gt 0) { $unsafePattern = $script:FujiCommandUnsafe }
         }
