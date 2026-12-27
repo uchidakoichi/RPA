@@ -301,7 +301,11 @@ function Test-FujiStepSetting {
             return (Get-FujiVarNameError $s['name'])
         }
         'SWITCH' { if ($s['title'] -eq '') { return (Get-FujiText 'validate.switchTitle') } }
-        'RUN' { if ($s['path'] -eq '') { return (Get-FujiText 'validate.runPath') } }
+        'RUN' {
+            if ($s['path'] -eq '') { return (Get-FujiText 'validate.runPath') }
+            $e = Get-FujiCommandArgumentError $s['path']
+            if ($e) { return (Get-FujiText $e) }
+        }
         'SCREENSHOT' { if ($s['name'] -eq '') { return (Get-FujiText 'validate.fileName') } }
         'MAIL' { if (([string]$s['to']).Trim() -eq '') { return (Get-FujiText 'validate.mailTo') } }
         'LOOP_START' {

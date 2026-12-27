@@ -1111,7 +1111,17 @@ function Invoke-FujiRunCommand {
     }
     $unsafe = $null
     $unsafePattern = $null
+    $plain = $val          # RUN: the text for the checks and the log, and the values handed over beside it
+    $handed = [ordered]@{}
     if ($cmd -eq 'RUN') {
+        if ($script:FujiCommandArgument.IsMatch($val)) {
+            $why = Get-FujiCommandArgumentError $val
+            if ($why) { return (Get-FujiRunError (Get-FujiText $why)) }
+            $made = ConvertTo-FujiCommandArgument $val
+            foreach ($name in @($made.Names.Keys)) { $handed[$name] = Expand-FujiRunText -Run $Run -Text $made.Names[$name] }
+            $plain = $made.Plain
+            $val = (ConvertTo-FujiCommandArgument $val -Empty @($handed.Keys | Where-Object { $handed[$_] -eq '' })).Text
+        }
         $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $unsafePattern = Get-FujiCommandUnsafePattern -Command $val
     }
@@ -1120,10 +1130,28 @@ function Invoke-FujiRunCommand {
         # PowerShell named by an inserted value (e.g. {{1}} -Command ...): check the values again as for PowerShell
         $unsafe.Clear()
         $unsafePattern = $script:FujiPowerShellUnsafe
-        $val = Expand-FujiRunText -Run $Run -Text ([string]$Step.val) -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
+        $val = Expand-FujiRunText -Run $Run -Text $plain -Unsafe $unsafe -UnsafePattern $script:FujiPowerShellUnsafe
+    }
+    $reparse = $false
+    if ($handed.Count -gt 0) {
+        # a plain value may name what reads the line again, or hide where the code begins
+        if ($unsafe.Count -eq 0 -and ($null -eq (Get-FujiCommandCode $val) -or (Get-FujiCommandCode $val) -match $script:FujiCommandReparse)) { $reparse = $true; $unsafe.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $plain) 80)) }
+        if ($unsafe.Count -eq 0 -and (Test-FujiCommandOutside (Get-FujiCommandCode $val))) {
+            foreach ($name in @($made.Names.Keys)) { [void](Expand-FujiRunText -Run $Run -Text $made.Names[$name] -Unsafe $unsafe -UnsafePattern $script:FujiCommandUnsafe) }
+            if ($unsafe.Count -gt 0) { $unsafePattern = $script:FujiCommandUnsafe }
+        }
+    }
+    $made = [regex]::Match($plain, '(?i)\s[/-]c(?=[\s":]|$).*$', [System.Text.RegularExpressions.RegexOptions]::Singleline).Value     # what forfiles starts
+    if ($made -eq '') { $made = $plain }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and $val -match '\bforfiles\b') {
+        $all = Expand-FujiRunText -Run $Run -Text $made -Unsafe $unsafe -UnsafePattern $script:FujiForfilesUnsafe
+        # two values, or a value and the step, may make the 0x26
+        if ($unsafe.Count -eq 0 -and $script:FujiForfilesUnsafe.Matches($all).Count -gt $script:FujiForfilesUnsafe.Matches($script:FujiPlaceholder.Replace($made, ' ')).Count) { $unsafe.Add((Format-FujiShort $all 80)) }
     }
     $climbs = $false
-    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text ([string]$Step.val) -Value $val)) { $climbs = $true; $unsafe.Add((Format-FujiShort $val 80)) }
+    $shown = $val
+    if ($handed.Count -gt 0) { $shown = Expand-FujiRunText -Run $Run -Text $plain }
+    if ($cmd -eq 'RUN' -and $unsafe.Count -eq 0 -and (Test-FujiCommandEscape -Run $Run -Text $plain -Value $shown)) { $climbs = $true; $unsafe.Add((Format-FujiShort $shown 80)) }
     $p = ConvertFrom-FujiStepValue -Cmd $cmd -Value ([string]$Step.val)
     switch ($cmd) {
         'GROUP_START' {
@@ -1200,19 +1228,20 @@ function Invoke-FujiRunCommand {
                 if ([object]::ReferenceEquals($unsafePattern, $script:FujiPowerShellUnsafe)) { $whyKey = 'run.runUnsafePs' }
                 if ($climbs) { $whyKey = 'run.runClimbs' }
                 $why = Get-FujiText $whyKey ($unsafe -join ([string][char]0x3001))
+                if ($reparse) { $why = (Get-FujiText 'validate.runArgShell') + ' ' + $unsafe[0] }
                 Write-FujiRunLog $Run ([string][char]0x26A0 + ' ' + $why) 'error'
                 Add-FujiErrorRow -Run $Run -Reason $why
                 Set-FujiRowResult -Run $Run -Status (Get-FujiText 'run.resultSkip') -Note $why
                 return @{ Action = 'skipRow' }
             }
             try {
-                $note = & $Run.Io.Start $val
+                $note = & $Run.Io.Start $val $handed
             } catch [System.OperationCanceledException] {
                 throw
             } catch {
-                return (Get-FujiRunError (Get-FujiText 'run.startFailed' $val $_.Exception.Message))
+                return (Get-FujiRunError (Get-FujiText 'run.startFailed' $shown $_.Exception.Message))
             }
-            Write-FujiRunLog $Run ((Get-FujiText 'run.started' $val) + [string]$note)
+            Write-FujiRunLog $Run ((Get-FujiText 'run.started' $shown) + [string]$note)
             return (Get-FujiRunNext)
         }
         'CLICK_NAME' {

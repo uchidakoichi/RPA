@@ -27,6 +27,161 @@ function Get-FujiCommandUnsafePattern {
     return $script:FujiCommandUnsafe
 }
 
+# RUN of PowerShell: {{ARG:column}} hands the value over in an environment variable. PowerShell reads ${env:...} as one
+# text, so no character of the value is code, and the value stays one argument.
+$script:FujiCommandArgument = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('\{\{\s*ARG:([^{}]+)\}\}', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+# What reads a text as a command once more: there a value would be code again
+$script:FujiCommandReparse = '(?<![\w-])(?:cmd|powershell|pwsh|cscript|mshta|bash|wsl|forfiles|iex|icm|Invoke-Expression|Invoke-Command)(?:\.exe)?(?![\w-])|(?<![\w-])wscript(?!\.Shell)(?![\w-])|\bcomspec\b|ScriptBlock\]?::Create|\b(?:InvokeScript|ExpandString|SendKeys|SendWait)\b|\.(?:Run|Exec|ShellExecute)\s*\(|\.(?:bat|cmd)(?!\w)'
+# forfiles turns 0x26 into "&" before it starts its command
+$script:FujiForfilesUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('0x[0-9a-f]{2}', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
+
+# The PowerShell code of a RUN before an {{ARG:...}}, or $null when that is not within -Command
+function Get-FujiCommandCode {
+    param([AllowEmptyString()][string]$Before)
+    $m = [regex]::Match($Before, '^(?<head>.*?\b(?:powershell|pwsh)(?:\.exe)?"?\s(?:.*?\s)?)-c(?:ommand)?\s+"?(?<code>.*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
+    if (-not $m.Success -or $m.Groups['head'].Value -match '\s-f(?:ile)?\s') { return $null }
+    return $m.Groups['code'].Value
+}
+
+# The quote the end of the code is within: ' or " (\" in the command line), or ''. $( ) in a "..." is code again.
+function Get-FujiCommandQuote {
+    param([AllowEmptyString()][string]$Code)
+    $open = New-Object -TypeName 'System.Collections.Generic.Stack[string]'
+    $open.Push('')
+    for ($i = 0; $i -lt $Code.Length; $i++) {
+        $one = [string]$Code[$i]
+        $in = $open.Peek()
+        if ($in -eq "'") { if ($one -eq "'") { [void]$open.Pop() }; continue }
+        if ($one -eq '`') { $i++; continue }
+        if ($one -eq '\' -and $i + 1 -lt $Code.Length -and [string]$Code[$i + 1] -eq '"') {
+            $i++
+            if ($in -eq '"') { [void]$open.Pop() } else { $open.Push('"') }
+        } elseif ($in -eq '"') {
+            if ($one -eq '$' -and $i + 1 -lt $Code.Length -and [string]$Code[$i + 1] -eq '(') { $i++; $open.Push('(') }
+        } elseif ($one -eq "'" -or $one -eq '(') {
+            $open.Push($one)
+        } elseif ($one -eq ')' -and $in -eq '(') { [void]$open.Pop() }
+    }
+    if ($open.Peek() -eq '(') { return '' }
+    return $open.Peek()
+}
+
+# The code with its texts and closed brackets taken away: what the end of it is within
+function Get-FujiCommandOpenCode {
+    param([AllowEmptyString()][string]$Code)
+    $open = $script:FujiPlaceholder.Replace($Code, 'P') -replace '\\"[^"]*\\"', 'Q' -replace '\x27[^\x27]*\x27', 'Q'
+    while ($open -match '\([^()]*\)') { $open = $open -replace '\([^()]*\)', 'Q' }
+    return $open
+}
+
+# Whether the code may start a program outside PowerShell (& C:\tools\run {{ARG:1}}). That may be a batch file, for which
+# cmd reads "&" once more. PowerShell's own parser finds the commands; only when each is known does this say "no".
+$script:FujiCommandOwn = '^(?:(?:Add|Clear|Close|Compare|Compress|Convert|ConvertFrom|ConvertTo|Copy|Expand|Export|ForEach|Format|Get|Group|Import|Join|Measure|Move|New|Out|Read|Remove|Rename|Resolve|Select|Set|Sort|Split|Start|Stop|Tee|Test|Wait|Where|Write)-[A-Za-z]+|Invoke-(?:Item|WebRequest|RestMethod)|[%?]|foreach|where)$'
+# What New-Object -ComObject may make. The two shells can start a program, so only these members of a line with one are known.
+$script:FujiCommandShell = '^(?:CreateShortcut|TargetPath|WorkingDirectory|Description|IconLocation|WindowStyle|Hotkey|Save|SpecialFolders|Popup|AppActivate|NameSpace|ParseName|GetDetailsOf|CopyHere|MoveHere|Items?|Count|Length|Name|FullName|BaseName|Extension|Path|Self|Title|IsFolder|IsLink|Size|Type|ModifyDate|LastWriteTime|CreationTime|Directory|DirectoryName|Parent|Replace|Trim|TrimStart|TrimEnd|Split|Substring|ToString|ToUpper|ToLower|StartsWith|EndsWith|Contains|IndexOf)$'
+$script:FujiCommandCom = '^(?:(?:Excel|Word|PowerPoint|Outlook)\.Application|WScript\.Shell|Shell\.Application|Scripting\.\w+|ADODB\.\w+)$'
+function Test-FujiCommandOutside {
+    param([AllowEmptyString()][string]$Code)
+    # a quote without its "\" is taken away before PowerShell reads the line, so what is parsed here would be another text
+    if (($Code -replace '^\s*"', '' -replace '"\s*$', '') -match '(?<!\\)"|\\\\"') { return $true }
+    # Code is the line with its plain values in it, for one may name a program. One that is not in yet is an unknown word.
+    $text = $script:FujiPlaceholder.Replace($script:FujiCommandArgument.Replace(($Code -replace '"\s*$', ''), '$${env:FUJIKYUN_ARG}'), 'fujikyun_value').Replace('\"', '"')
+    if ($text -match 'Diagnostics\.Process|\bProcess(?:StartInfo)?\]|Win32_Process|ScheduledTask|Activator|FromProgID|FromCLSID') { return $true }
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
+    if (@($errors).Count -gt 0) { return $true }
+    foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        if ($c.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Unknown -or [string]$c.GetCommandName() -notmatch $script:FujiCommandOwn) { return $true }
+        # Start-Process with a document only
+        if ($c.GetCommandName() -eq 'Start-Process' -and $c.Extent.Text -notmatch '^Start-Process\s+(?:-(?:FilePath|LiteralPath)[\s:]+)?(?:\$\{env:FUJIKYUN_ARG\w*\}|"[^"]*"|\x27[^\x27]*\x27)(?:\s+-(?:Verb|WindowStyle)\s+\w+|\s+-Wait)*$') { return $true }
+        # ForEach-Object Run ... calls a method by its name
+        if ($c.GetCommandName() -match '^(?:ForEach-Object|foreach|%)$') {
+            for ($i = 1; $i -lt $c.CommandElements.Count; $i++) {
+                $part = $c.CommandElements[$i]
+                if ($part -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst] -and -not ($part -is [System.Management.Automation.Language.CommandParameterAst] -and $part.ParameterName -match '^(?:Process|Begin|End)$')) { return $true }
+            }
+        }
+        if ($c.GetCommandName() -eq 'New-Object') {
+            $parts = $c.CommandElements
+            for ($i = 1; $i -lt $parts.Count; $i++) {
+                if ($parts[$i] -is [System.Management.Automation.Language.VariableExpressionAst] -and $parts[$i].Splatted) { return $true }
+                # -Com is -ComObject as well
+                if ($parts[$i] -isnot [System.Management.Automation.Language.CommandParameterAst] -or -not 'ComObject'.StartsWith($parts[$i].ParameterName, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $made = $parts[$i].Argument
+                if ($null -eq $made -and $i + 1 -lt $parts.Count) { $made = $parts[$i + 1] }
+                if ($made -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $made.Value -notmatch $script:FujiCommandCom) { return $true }
+            }
+        }
+    }
+    # .'Run'( ), .$name( ) and .Run.Invoke( ); the arguments of a shortcut go to a program as well.
+    # ExpandEnvironmentStrings reads %x% after the check of paths.
+    $shell = $text -match '\bShell\.Application|\bWScript\.Shell'
+    foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true)) {
+        if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $m.Member.Value -match '^(?:Run|Exec|Shell|ShellExecute|InvokeMember|CallByName|LateCall|LateGet|Arguments|ExpandEnvironment\w+)$') { return $true }
+        if ($shell -and -not $m.Static -and $m.Member.Value -notmatch $script:FujiCommandShell) { return $true }
+    }
+    return $false
+}
+
+# Whether a word of PowerShell begins here ("C:\a={{ARG:1}}" goes on with one)
+function Test-FujiCommandWordStart {
+    param([AllowEmptyString()][string]$Before)
+    return ($Before -match '(?:^|[\s(,=+;"{\[\]]|(?:^|\s)-[A-Za-z]+:)$' -and $Before -notmatch '[\\/][^\s"\x27()]*[,=+;{\[\]]$')
+}
+
+# Why {{ARG:...}} cannot be used as the text of a RUN writes it (a key of the texts), or ''
+function Get-FujiCommandArgumentError {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
+        $before = $Text.Substring(0, $m.Index)
+        $code = Get-FujiCommandCode $before
+        if ($null -eq $code) { return 'validate.runArgPlace' }
+        if ($script:FujiPlaceholder.Replace($Text.Substring($m.Index - $code.Length), ' ') -match $script:FujiCommandReparse) { return 'validate.runArgShell' }
+        # '...' keeps ${env:...} as it is written; \"...\" does not
+        $quote = Get-FujiCommandQuote $code
+        if ($quote -eq "'") { return 'validate.runArgQuote' }
+        # Open(C:\a\${env:x}.xlsx) is no expression
+        $after = $Text.Substring($m.Index + $m.Length)
+        # (nor is $f=${env:x}\a.xlsx: the first word of a statement)
+        $open = Get-FujiCommandOpenCode $code
+        $first = ([regex]::Match($open, '[^;|{}(\r\n]*$').Value -replace '^\s*(?:\$[\w:.]+\s*\+?=\s*)?', '') -notmatch '\s'
+        if ($quote -eq '' -and ($first -or $open -match '\w\([^()]*$') -and ($before -match '[\w\\/:}]$' -or $after -match '^(?:[\w\\/:$]|\{\{)')) { return 'validate.runArgJoin' }
+        # ${env:x}.zip would be a property of the text
+        if ($quote -eq '' -and (Test-FujiCommandWordStart $before) -and $after -match '^(?:\[|\.(?!\w+\s*\(|Length\b))') { return 'validate.runArgJoin' }
+    }
+    return ''
+}
+
+# A RUN with {{ARG:...}}: Text = what is started, Names = variable -> placeholder of its value,
+# Plain = the same with plain placeholders, '{{column}}' where the value is a word of its own (for the checks and the log)
+# -Empty: the variables whose value is empty. Windows keeps no empty variable, so '' is written for a word of its own.
+function ConvertTo-FujiCommandArgument {
+    param([AllowNull()][AllowEmptyString()][string]$Text, [string[]]$Empty = @())
+    $run = New-Object -TypeName System.Text.StringBuilder
+    $plain = New-Object -TypeName System.Text.StringBuilder
+    $names = [ordered]@{}
+    $last = 0
+    foreach ($m in $script:FujiCommandArgument.Matches([string]$Text)) {
+        $between = $Text.Substring($last, $m.Index - $last)
+        $before = $Text.Substring(0, $m.Index)
+        $last = $m.Index + $m.Length
+        $name = 'FUJIKYUN_ARG_' + ($names.Count + 1)
+        $value = '{{' + $m.Groups[1].Value.Trim() + '}}'
+        $names[$name] = $value
+        $code = [string](Get-FujiCommandCode $before)
+        $made = '${env:' + $name + '}'
+        if ((Test-FujiCommandWordStart $before) -and $Text.Substring($last) -match '^(?:[\s),;+"\x27.}]|$)' -and (Get-FujiCommandQuote $code) -eq '') {
+            $value = "'" + $value + "'"
+            if ($Empty -contains $name) { $made = "''" }
+        }
+        [void]$run.Append($between).Append($made)
+        [void]$plain.Append($between).Append($value)
+    }
+    [void]$run.Append($Text.Substring($last))
+    [void]$plain.Append($Text.Substring($last))
+    return @{ Text = $run.ToString(); Plain = $plain.ToString(); Names = $names }
+}
+
 function Write-FujiContextLog {
     param([hashtable]$Context, [string]$Message, [string]$Level = 'info')
     if ($Context -and $Context.ContainsKey('Log') -and $Context.Log) { & $Context.Log $Message $Level }

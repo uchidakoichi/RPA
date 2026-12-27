@@ -655,7 +655,7 @@
       "icon": "🚀",
       "category": "window",
       "format": "text",
-      "help": "外部アプリやファイルを開くよ。例: notepad.exe / \"C:\\RPA作業\\台帳.xlsx\" / cmd /c mkdir \"C:\\RPA作業\\{{1}}\"（差し込み可）。スペースを含むパスは \" \" で囲んでね。",
+      "help": "外部アプリやファイルを開くよ。例: notepad.exe / \"C:\\RPA作業\\台帳.xlsx\" / cmd /c mkdir \"C:\\RPA作業\\{{1}}\"（差し込み可）。スペースを含むパスは \" \" で囲んでね。powershell -Command の中では {{ARG:列名}} と書くと、括弧や ' の入った値も安全に渡せるキュン。",
       "defaultVal": "notepad.exe",
       "fields": [
         {

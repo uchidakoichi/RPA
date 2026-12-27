@@ -101,6 +101,7 @@ function Get-FujiMacroProblem {
             foreach ($t in $texts) {
                 foreach ($pm in $script:FujiPlaceholder.Matches($t)) {
                     $key = $pm.Groups[1].Value.Trim()
+                    if ($cmd -eq 'RUN') { $key = ($key -creplace '^ARG:', '').Trim() }
                     if ($key.StartsWith('$')) { $uses.Add(@{ MacroId = [string]$m.id; Macro = [string]$m.name; Index = $i; Name = $key.Substring(1).Trim() }); continue }
                     if ($key -match '^[0-9]+$') {
                         if ($Columns -ge 0 -and [int]$key -gt $Columns) { & $add $i 'warn' (Get-FujiText 'check.csvColumn' $key $Columns) }

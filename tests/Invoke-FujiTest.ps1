@@ -1110,7 +1110,7 @@ function New-FakeIo {
         GetClipboard = { return $script:Fake.Clipboard }
         ClipboardSeq = { return $script:Fake.ClipSeq }
         ClipboardReady = { param($Seq) if ($script:Fake.ClipSeq -eq $Seq) { return $false }; if ($script:Fake.CopyLate -gt 0) { $script:Fake.CopyLate--; return $false }; return $true }
-        Start = { param($CommandLine) $script:Fake.Calls.Add('START ' + $CommandLine); return '' }
+        Start = { param($CommandLine, $Variables) $script:Fake.Calls.Add('START ' + $CommandLine); foreach ($n in $Variables.Keys) { $script:Fake.Calls.Add('ENV ' + $n + '=' + $Variables[$n]) }; return '' }
         ClickAt = { param($X, $Y, $Kind) $script:Fake.Calls.Add(('CLICK {0},{1} {2}' -f $X, $Y, $Kind)) }
         Screenshot = { param($Path, $Full) $script:Fake.Calls.Add('SHOT ' + $Path + ' ' + $Full); return '10x10' }
         ClickName = { param($Name) $script:Fake.Calls.Add('NAME ' + $Name); return 'Invoke' }
@@ -1633,10 +1633,142 @@ foreach ($m in [regex]::Matches((Read-FujiUtf8File -Path (Join-Path $psRoot 'fuj
     $text = [string](ConvertFrom-Json ('[' + $m.Groups[1].Value + ']'))[0]
     if (-not $text.Contains('{{')) { continue }
     $seen++
+    Assert-Equal '' (Get-FujiCommandArgumentError $text) ('run: template step hands its values over: ' + $text)
+    if ($text -match 'powershell') { Assert-True ($text -notmatch '\{\{(?!ARG:)') ('run: PowerShell of a template takes {{ARG:...}}: ' + $text) }
+    Assert-True (-not ($text -match '\{\{ARG:' -and (Test-FujiCommandOutside ([string](Get-FujiCommandCode $text))))) ('run: template step takes any name: ' + $text)
+    $text = (ConvertTo-FujiCommandArgument $text).Plain
     $text = [regex]::Replace([regex]::Replace($text, '(?<=(?<!\])["\x27])\{\{[^{}]+\}\}(?=["\x27\\])', '{{$$w}}'), '\{\{(?!\$w\})[^{}]+\}\}', '{{$$n}}')
     Assert-True (-not (Test-FujiCommandEscape -Run $run -Text $text -Value (Expand-FujiRunText -Run $run -Text $text))) ('run: template step starts: ' + $text)
 }
 Assert-True ($seen -gt 30) 'run: template steps with values found'
+
+# RUN of PowerShell: {{ARG:...}} hands the value over beside the command
+$hard = "a (1) 'b' `$x; `"q`" & | %TEMP% ``n ^ {z}"
+$run = New-TestRun -Steps @(@('SET_VAR', '{"name":"v","value":"w","mode":"TEXT"}'), @('RUN', 'powershell -Command "$x.Open({{ARG:1}},0); Copy-Item C:\Z\{{ARG:$v}}.zip {{ARG:2}} -Tag ''{{ROW}}''"')) -Rows @(, [string[]]@($hard, 'C:\o'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'run arg: done'
+Assert-Equal 'START powershell -Command "$x.Open(${env:FUJIKYUN_ARG_1},0); Copy-Item C:\Z\${env:FUJIKYUN_ARG_2}.zip ${env:FUJIKYUN_ARG_3} -Tag ''1''"' (Get-FakeCall 'START') 'run arg: no value in the command'
+Assert-Equal ('ENV FUJIKYUN_ARG_1=' + $hard) (Get-FakeCall 'ENV FUJIKYUN_ARG_1') 'run arg: the value as it is'
+Assert-Equal 'ENV FUJIKYUN_ARG_2=w' (Get-FakeCall 'ENV FUJIKYUN_ARG_2') 'run arg: a variable'
+foreach ($t in @(@('C:\Z\{{ARG:1}}.zip', '..\b', $false), @('C:\Z\{{ARG:1}}.zip', '*', $false), @('C:\Z\{{ARG:1}}.zip', 'b (1)', $true), @('(''C:\Z\'' + {{ARG:1}} + ''.zip'')', '..\b', $false), @('(''C:\Z\'' + {{ARG:1}} + ''.zip'')', '*', $false),
+        @('(Join-Path $env:TEMP {{ARG:1}})', '..\b', $false), @('(Join-Path $env:TEMP {{ARG:1}})', "b'c", $true), @('([IO.Path]::Combine(''C:\Z'',{{ARG:1}}))', 'C:\b', $false), @('{{ARG:1}}', 'C:\a\..\b (1)\*', $true), @('\"C:\Z\{{ARG:1}}\"', '..\b', $false),
+        @('C:\Z\a={{ARG:1}}', 'x\..\..\b', $false), @('\"C:\Z\a {{ARG:1}}\"', 'x\..\..\b', $false), @('-Path:{{ARG:1}}', 'C:\a\..\b', $true))) {
+    $run = New-TestRun -Steps @(, @('RUN', ('powershell -NoProfile -Command "Remove-Item ' + $t[0] + '"'))) -Rows @(, [string[]]@($t[1], 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: started ' + $t[0] + ' <- ' + $t[1])
+}
+foreach ($t in @(@('cmd /c echo {{ARG:1}}', 'validate.runArgPlace'), @('powershell -File a.ps1 {{ARG:1}}', 'validate.runArgPlace'), @('powershell -File a.ps1 -c {{ARG:1}}', 'validate.runArgPlace'), @('powershell -Command "x ''{{ARG:1}}''"', 'validate.runArgQuote'),
+        @('powershell -Command "x ''C:\a\{{ARG:1}}.zip''"', 'validate.runArgQuote'), @('powershell -Command "x {{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x {{ARG:1}}[0]"', 'validate.runArgJoin'), @('powershell -Command "x {{ARG:1}}.Replace(''a'',''b'')"', ''),
+        @('powershell -Command "x \"it''s {{ARG:1}}\""', ''), @('cmd /c powershell.exe -NoProfile -c x {{ARG:1}}', ''), @('powershell -Command "x ''a'' {{ARG:1}}"', ''),
+        @('powershell -Command "cmd /c mkdir C:\Z\{{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "iex {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "& C:\a.bat {{ARG:1}}"', 'validate.runArgShell'), @('powershell -Command "(New-Object -ComObject WScript.Shell).Run({{ARG:1}})"', 'validate.runArgShell'),
+        @('powershell -Command "(New-Object -ComObject WScript.Shell).CreateShortcut({{ARG:cmd}})"', ''), @('powershell -Command "x \"$(Split-Path -Leaf ''{{ARG:1}}'')\""', 'validate.runArgQuote'), @('powershell -Command "x \"$(Split-Path -Leaf {{ARG:1}}) it''s\" {{ARG:1}}"', ''),
+        @('powershell -Command "x -Path:{{ARG:1}}.zip"', 'validate.runArgJoin'), @('powershell -Command "x C:\a={{ARG:1}}.zip"', ''), @('powershell -Command "$s.SendKeys({{ARG:1}})"', 'validate.runArgShell'), @('powershell -Command "[System.Windows.Forms.SendKeys]::SendWait({{ARG:1}})"', 'validate.runArgShell'),
+        @('powershell -Command "$x.Open(C:\a\{{ARG:1}}.xlsx)"', 'validate.runArgJoin'), @('powershell -Command "$f={{ARG:1}}\a.xlsx; x $f"', 'validate.runArgJoin'), @('powershell -Command "$f = C:\a\{{ARG:1}}"', 'validate.runArgJoin'), @('powershell -Command "x ({{ARG:1}}\a)"', 'validate.runArgJoin'), @('powershell -Command "$f=Get-Item {{ARG:1}}\a.xlsx; $g={{ARG:1}}"', ''), @('powershell -Command "$x.Open({{ARG:1}}\{{ARG:2}})"', 'validate.runArgJoin'), @('powershell -Command "$x.Open(\"C:\a b\{{ARG:1}}.xlsx\",{{ARG:2}})"', ''), @('powershell -Command "$x.Open((Get-Item C:\a\{{ARG:1}}.xlsx))"', ''), @('powershell -Command "$x.Open(''C:\a\'' + {{ARG:1}} + ''.xlsx'')"', ''), @('notepad.exe', ''))) {
+    Assert-Equal $t[1] (Get-FujiCommandArgumentError $t[0]) ('run arg: check of ' + $t[0])
+    $want = ''
+    if ($t[1]) { $want = Get-FujiText $t[1]; Assert-True ($want.Contains('{{ARG:')) 'run arg: the text shows how to write it' }
+    Assert-Equal $want ([string](Test-FujiStepSetting -Cmd 'RUN' -Settings @{ path = $t[0] })) ('run arg: setting ' + $t[0])
+}
+$run = New-TestRun -Steps @(, @('RUN', 'powershell -Command "if ({{ARG:1}} -eq ''''){ T \"a {{ARG:1}} b\" C:\Z\{{ARG:1}}.zip }"')) -Rows @(, [string[]]@('', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-Equal 'START powershell -Command "if ('''' -eq ''''){ T \"a ${env:FUJIKYUN_ARG_2} b\" C:\Z\${env:FUJIKYUN_ARG_3}.zip }"' (Get-FakeCall 'START') 'run arg: an empty value is an empty text'
+foreach ($t in @(@('& C:\tools\run {{ARG:1}}', 'a&calc', $false), @('run {{ARG:1}}', 'a&calc', $false), @('$r = run -x {{ARG:1}}', 'a&calc', $false), @('& {{ARG:1}}', 'a&calc', $false), @('Start-Process C:\tools\run -ArgumentList {{ARG:1}}', 'a&calc', $false), @('& ''C:\t\run'' {{ARG:1}}', 'a (1)', $true),
+        @('$v={{ARG:1}}; & C:\tools\run $v', 'a&calc', $false),
+        @('& C:\tools\run ({{ARG:1}}.Trim())', 'a&calc', $false),
+        @('\tools\run {{ARG:1}}', 'a&calc', $false),
+        @('{{2}} {{ARG:1}}', 'a&calc', $false),
+        @('{{2}}\run {{ARG:1}}', 'a&calc', $false),
+        @('return & C:\tools\run {{ARG:1}}', 'a&calc', $false),
+        @('return run {{ARG:1}}', 'a&calc', $false),
+        @('if ($true) { exit run {{ARG:1}} }', 'a&calc', $false),
+        @('[Diagnostics.Process]::Start(''C:\tools\run'', {{ARG:1}})', 'a&calc', $false),
+        @('return {{ARG:1}}', 'a&calc', $true),
+        @('Copy-Item {{ARG:1}} ''C:\out\{{2}}''', 'a&calc', $true),
+        @('foreach ($f in run {{ARG:1}}) { $f }', 'a&calc', $false),
+        @('/tools/run {{ARG:1}}', 'a&calc', $false),
+        @('$x.Open((run {{ARG:1}}))', 'a&calc', $false),
+        @('$s=\"a $(run {{ARG:1}})\"', 'a&calc', $false),
+        @('Get-Item {{ARG:1}} | % { run $_ }', 'a&calc', $false),
+        @('foreach ($f in Get-ChildItem {{ARG:1}}) { $f.FullName + ''a&b'' }', 'a&calc', $true),
+        @('7z a {{ARG:1}}', 'a&calc', $false), @('PING {{ARG:1}}', 'a&calc', $false), @('QPDF {{ARG:1}}', 'a&calc', $false),
+        @('Run-Tool {{ARG:1}}', 'a&calc', $false),
+        @('Set-Content C:\o.txt \"$(run {{ARG:1}})\"', 'a&calc', $false),
+        @('Get-Item {{ARG:1}} | run', 'a&calc', $false),
+        @('$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:1}},0,$true); $b.Worksheets.Item(1).PrintOut([Type]::Missing,[int]{{ARG:1}}); $b.Close($false)', 'a&calc', $true),
+        @('Get-ChildItem {{ARG:1}} | Where-Object { $_.Length -gt 0 } | ForEach-Object { Copy-Item $_.FullName \"C:\out\{{ARG:1}}\" }', 'a&calc', $true),
+        @('Start-Process -FilePath {{ARG:1}} -Verb Print', 'C:\a & b.pdf', $true), @('$b=$x.Open({{ARG:1}},0); $b.SaveAs({{ARG:1}})', 'C:\a & b.pdf', $true), @('Get-Item {{ARG:1}}', 'a & b', $true), @('if ({{ARG:1}} -eq ''a'') { Get-Item {{ARG:1}} }', 'a & b', $true), @('$v = {{ARG:1}}; {{2}} $v', 'a', $false))) {
+    $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@($t[1], $(if ($t[0] -match '^\$v = ') { 'iex' } else { 'tool' }), 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: outside PowerShell ' + $t[0] + ' <- ' + $t[1])
+}
+$run = New-TestRun -Steps @(, @('RUN', 'forfiles /p "{{1}}" /c "cmd /c move @path 0x22{{2}}{{3}}0x22"')) -Rows @(, [string[]]@('C:\1920x1080', 'a0', 'x26calc', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-Equal '' (Get-FakeCall 'START') 'run: forfiles, two values make a code'
+foreach ($t in @(@('$x=New-Object -ComObject Excel.Application; $b=$x.Workbooks.Open({{ARG:1}},0,$true); $b.Worksheets.Item({{2}}).PrintOut(); $x.Quit()', '1', $true),
+        @('$n={{2}}; $m=[int]{{2}}; Get-Item {{ARG:1}}', '1', $true),
+        @('$n={{2}} {{ARG:1}}', 'tool', $false),
+        @('$s=(New-Object -ComObject WScript.Shell).CreateShortcut({{ARG:1}}); $s.TargetPath={{ARG:1}}; $s.Save()', '1', $true),
+        @('Get-ChildItem {{ARG:1}} | ? { $_.Length -gt 0 } | % { Copy-Item $_.FullName C:\out }', '1', $true),
+        @('(New-Object -Com WScript.Shell).''Run''(''C:\tools\run '' + {{ARG:1}})', '1', $false),
+        @('$r=''Run''; (New-Object -Com WScript.Shell).$r(''C:\tools\run '' + {{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com Schedule.Service; $s.Connect({{ARG:1}})', '1', $false),
+        @('$p=''Schedule.Service''; $s=New-Object -Com:$p; $s.Connect({{ARG:1}})', '1', $false),
+        @('Get-Item "''"; run {{ARG:1}}; "''"', '1', $false),
+        @('Get-Item ""; run {{ARG:1}}', '1', $false),
+        @('Get-Item \"C:\out\{{2}}\"; Get-Item {{ARG:1}}', '1', $true),
+        @('New-Object -Com WScript.Shell | % Run {{ARG:1}}', '1', $false),
+        @('New-Object -Com WScript.Shell | ForEach-Object -MemberName Run -ArgumentList {{ARG:1}}', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; $s.Run.Invoke({{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; [void]$s.GetType().InvokeMember(''Run'',256,$null,$s,@({{ARG:1}}))', '1', $false),
+        @('$l=(New-Object -Com WScript.Shell).CreateShortcut(''C:\a.lnk''); $l.TargetPath=''C:\tools\run''; $l.Arguments={{ARG:1}}; $l.Save()', '1', $false),
+        @('Get-ChildItem {{ARG:1}} | ForEach-Object -Process { $_.Name }', '1', $true),
+        @('$s=New-Object -Com WScript.Shell; @($s).ForEach(''Run'', {{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; $s.PSObject.Methods[''Run''].Invoke({{ARG:1}})', '1', $false),
+        @('$s=[Activator]::CreateInstance([type]::GetTypeFromProgID(''WScript.Shell'')); $s.CreateShortcut({{ARG:1}})', '1', $false),
+        @('$f=(New-Object -Com Shell.Application).NameSpace({{ARG:1}}); $f.Items() | % { $f.GetDetailsOf($_, 27) }', '1', $true),
+        @('$l=(New-Object -Com WScript.Shell).CreateShortcut([Environment]::GetFolderPath(''MyDocuments'') + ''\'' + [IO.Path]::GetFileName({{ARG:1}}).Replace(''.xlsx'',''.lnk'')); $l.TargetPath={{ARG:1}}; $l.Save()', '1', $true),
+        @('Add-Type -AssemblyName Microsoft.VisualBasic; [void][Microsoft.VisualBasic.Interaction]::Shell(''C:\tools\run '' + {{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; [Microsoft.VisualBasic.Interaction]::CallByName($s,''Run'',''Method'',@({{ARG:1}}))', '1', $false),
+        @('$s=New-Object -Com WScript.Shell; Get-Item ($s.ExpandEnvironmentStrings({{ARG:1}}))', '1', $false),
+        @('Get-Item ([Environment]::ExpandEnvironmentVariables({{ARG:1}}))', '1', $false),
+        @('$h=@{ComObject=''Schedule.Service''}; $s=New-Object @h; $s.Connect({{ARG:1}})', '1', $false))) {
+    $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@('C:\in\A&B', $t[1], 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: the line with its values ' + $t[0])
+}
+foreach ($t in @(@('x -f y', 'a&calc', $false), @('x', 'a&calc', $false), @('x -f y', 'a', $false), @('x', 'a', $true))) {
+    $run = New-TestRun -Steps @(, @('RUN', 'powershell -WorkingDirectory "C:\{{1}}" -Command "& C:\tools\run {{ARG:2}}"')) -Rows @(, [string[]]@($t[0], $t[1], 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: a value before -Command ' + $t[0] + ' ' + $t[1])
+}
+$run = New-TestRun -Steps @(, @('RUN', 'forfiles -p C:\in -c "cmd /c move @path 0x22{{1}}0x22"')) -Rows @(, [string[]]@('a0x26calc', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-Equal '' (Get-FakeCall 'START') 'run: forfiles with -c'
+$run = New-TestRun -Steps @(, @('RUN', 'powershell -Command "Copy-Item {{ARG:1}} ''{{2}}''"')) -Rows @([string[]]@('a', 'C:\cmd\a'), [string[]]@('b', 'C:\b'))
+Assert-Equal 'done' (Invoke-FujiRun -Run $run) 'run arg: a value that names cmd skips its row only'
+Assert-Equal 1 @($script:Fake.Calls | Where-Object { $_ -like 'START*' }).Count 'run arg: the next row goes on'
+$run = New-TestRun -Steps @(, @('RUN', 'forfiles /p "{{1}}" /c "cmd /c move @path 0x22{{2}}0x22"')) -Rows @(, [string[]]@('C:\1920x1080', 'C:\a', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-True ((Get-FakeCall 'START') -ne '') 'run: forfiles, the folder of /p may hold 0x10'
+foreach ($t in @(@('a0x26calc', $false), @('0x2', $true))) {
+    $run = New-TestRun -Steps @(, @('RUN', 'forfiles /p C:\in /c "cmd /c move @path 0x22{{1}}0x22"')) -Rows @(, [string[]]@($t[0], 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[1] ((Get-FakeCall 'START') -ne '') ('run: forfiles <- ' + $t[0])
+}
+$run = New-TestRun -Steps @(, @('RUN', 'cmd /c echo {{ARG:1}}')) -Rows @(, [string[]]@('a', 'z'))
+[void](Invoke-FujiRun -Run $run)
+Assert-Equal '' (Get-FakeCall 'START') 'run arg: not started outside PowerShell'
+# the real start: PowerShell gets the value as one text, and the variable is gone afterwards
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $psRoot 'gui') 'RunUi.ps1'), [ref]$null, [ref]$null)
+. ([scriptblock]::Create($ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-FujiCommandLine' }, $true).Extent.Text))
+$argOut = Join-Path ([System.IO.Path]::GetTempPath()) ('fujikyun_arg_' + [guid]::NewGuid().ToString('N') + '.txt')
+$made = ConvertTo-FujiCommandArgument 'powershell -NoProfile -WindowStyle Hidden -Command "function T($a,$b){ [IO.File]::WriteAllText({{ARG:o}}, $a + ''|'' + $b + ''|'' + $args.Count) }; T {{ARG:1}} C:\Z\{{ARG:1}}.zip"'
+$values = [ordered]@{ FUJIKYUN_ARG_1 = $argOut; FUJIKYUN_ARG_2 = $hard; FUJIKYUN_ARG_3 = '-Force' }
+[void](Start-FujiCommandLine -CommandLine $made.Text -Variables $values)
+Assert-True ($null -eq [Environment]::GetEnvironmentVariable('FUJIKYUN_ARG_2')) 'run arg: the variable is taken away'
+$got = ''
+for ($i = 0; $i -lt 150 -and $got -eq ''; $i++) { Start-Sleep -Milliseconds 100; try { $got = [System.IO.File]::ReadAllText($argOut) } catch { $got = '' } }
+Remove-Item -LiteralPath $argOut -ErrorAction SilentlyContinue
+Assert-Equal ($hard + '|C:\Z\-Force.zip|0') $got 'run arg: real PowerShell takes the values as text'
 
 # attachments: a value inside a path only names a file, a placeholder alone may be a path or a list
 $wide = [string][char]0xFF1B

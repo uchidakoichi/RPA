@@ -1230,7 +1230,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"Compress-Archive -Path '{{フォルダ}}\\*' -DestinationPath 'C:\\RPA作業\\ZIP\\{{ZIP名}}.zip' -Force\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"Compress-Archive -Path \\\"{{ARG:フォルダ}}\\*\\\" -DestinationPath \\\"C:\\RPA作業\\ZIP\\{{ARG:ZIP名}}.zip\\\" -Force\""
     ],
     [
      "LOOP_START",
@@ -1302,7 +1302,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"Expand-Archive -Path 'C:\\RPA作業\\受信\\{{ZIP名}}.zip' -DestinationPath 'C:\\RPA作業\\展開\\{{ZIP名}}' -Force\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"Expand-Archive -Path \\\"C:\\RPA作業\\受信\\{{ARG:ZIP名}}.zip\\\" -DestinationPath \\\"C:\\RPA作業\\展開\\{{ARG:ZIP名}}\\\" -Force\""
     ],
     [
      "WAIT",
@@ -1393,7 +1393,7 @@
     ],
     [
      "RUN",
-     "forfiles /p \"{{対象フォルダ}}\" /d -{{日数}} /c \"cmd /c if @isdir==FALSE move @path 0x22{{保管フォルダ}}0x22\""
+     "forfiles /p \"{{対象フォルダ}}\" /d \"-{{日数}}\" /c \"cmd /c if @isdir==FALSE move @path 0x22{{保管フォルダ}}0x22\""
     ],
     [
      "WAIT",
@@ -2172,7 +2172,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{元のCSV}}'); $b.SaveAs('{{保存先}}',51); $b.Close($false); $x.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:元のCSV}}); $b.SaveAs({{ARG:保存先}},51); $b.Close($false); $x.Quit()\""
     ],
     [
      "LOOP_START",
@@ -2224,7 +2224,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{ブック}}',0,$true); $b.Worksheets.Item(1).Activate(); $b.SaveAs('{{保存先}}',62); $b.Close($false); $x.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:ブック}},0,$true); $b.Worksheets.Item(1).Activate(); $b.SaveAs({{ARG:保存先}},62); $b.Close($false); $x.Quit()\""
     ],
     [
      "LOOP_START",
@@ -5891,7 +5891,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open('{{ファイル}}',-1,0,0); $s.SaveAs('{{PDF}}',32); $s.Close(); $p.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open({{ARG:ファイル}},-1,0,0); $s.SaveAs({{ARG:PDF}},32); $s.Close(); $p.Quit()\""
     ],
     [
      "LOOP_START",
@@ -5963,7 +5963,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open('{{ファイル}}',-1,0,0); $s.Export('{{書き出し先}}','png',1920,1080); $s.Close(); $p.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open({{ARG:ファイル}},-1,0,0); $s.Export({{ARG:書き出し先}},'png',1920,1080); $s.Close(); $p.Quit()\""
     ],
     [
      "WAIT",
@@ -6098,7 +6098,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open('{{ファイル}}',-1,0,0); $s.PrintOptions.PrintInBackground=0; $s.PrintOut(); $s.Close(); $p.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$p=New-Object -ComObject PowerPoint.Application; $s=$p.Presentations.Open({{ARG:ファイル}},-1,0,0); $s.PrintOptions.PrintInBackground=0; $s.PrintOut(); $s.Close(); $p.Quit()\""
     ],
     [
      "WAIT",
@@ -6151,7 +6151,7 @@
     ],
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"Start-Process -FilePath '{{ファイル}}' -Verb Print\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"Start-Process -FilePath {{ARG:ファイル}} -Verb Print\""
     ],
     [
      "WAIT",
@@ -6203,7 +6203,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open('{{文書}}',$false,$true); $d.SaveAs2('{{PDF}}',17); $d.Close($false); $w.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open({{ARG:文書}},$false,$true); $d.SaveAs2({{ARG:PDF}},17); $d.Close($false); $w.Quit()\""
     ],
     [
      "LOOP_START",
@@ -6275,7 +6275,7 @@
    "steps": [
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{ブック}}',0,$true); $b.ExportAsFixedFormat(0,'{{PDF}}'); $b.Close($false); $x.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:ブック}},0,$true); $b.ExportAsFixedFormat(0,{{ARG:PDF}}); $b.Close($false); $x.Quit()\""
     ],
     [
      "LOOP_START",
@@ -6354,7 +6354,7 @@
     ],
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open('{{文書}}',$false,$true); $d.SaveAs2('{{$PDF}}',17); $d.Close($false); $w.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$w=New-Object -ComObject Word.Application; $d=$w.Documents.Open({{ARG:文書}},$false,$true); $d.SaveAs2({{ARG:$PDF}},17); $d.Close($false); $w.Quit()\""
     ],
     [
      "LOOP_START",
@@ -6411,7 +6411,7 @@
     "既定のプリンターを確認しておく"
    ],
    "customize": [
-    "シートは名前でも番号（1、2…）でも指定できます。番号のときは RUN の '{{シート}}' の引用符を外します",
+    "シートは名前でも番号（1、2…）でも指定できます。番号のときは RUN の {{ARG:シート}} を [int]{{ARG:シート}} に書き換えます",
     "印刷が終わるまでの待ち時間は WAIT（10000＝10秒）です。RUN は印刷の終わりを待たないので、枚数が多いときは長くします"
    ],
    "ideas": [
@@ -6443,7 +6443,7 @@
     ],
     [
      "RUN",
-     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open('{{ブック}}',0,$true); $b.Worksheets.Item('{{シート}}').PrintOut([Type]::Missing,[Type]::Missing,[int]'{{部数}}'); $b.Close($false); $x.Quit()\""
+     "powershell -NoProfile -WindowStyle Hidden -Command \"$x=New-Object -ComObject Excel.Application; $x.DisplayAlerts=$false; $b=$x.Workbooks.Open({{ARG:ブック}},0,$true); $b.Worksheets.Item({{ARG:シート}}).PrintOut([Type]::Missing,[Type]::Missing,[int]{{ARG:部数}}); $b.Close($false); $x.Quit()\""
     ],
     [
      "WAIT",
