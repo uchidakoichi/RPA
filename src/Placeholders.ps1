@@ -126,7 +126,9 @@ function Test-FujiCommandOutside {
 # SendKeys reads these as keys ("~" is Enter; a tab is one too)
 $script:FujiSendKeyUnsafe = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[+^%~(){}\[\]\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 $script:FujiSendKeyControl = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('[\x00-\x1F\x7F]', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
-$script:FujiSendKeyName = '(?<![\\/\w-])(?:SendKeys|SendWait)\b(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)'
+$script:FujiSendKeyName = '(?<![\\/\w-])(?:SendKeys|SendWait)\b(?![\\/])(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)'
+# In a script of another language, or in a text: only s.SendKeys, for a folder may have the name
+$script:FujiSendKeyScript = '(?:\.|\[\W{1,2})(?:SendKeys|SendWait)\b(?![\\/])(?!\.(?:ps1|psm1|vbs|js|wsf|bat|cmd|exe|txt|csv|xls\w?|docx?|pdf)\b)'
 
 # Whether an argument is nothing but texts written there: then only the values in it can be read as keys
 function Test-FujiSendKeyText {
@@ -176,7 +178,7 @@ function Get-FujiSendKeyPlain {
         if ($made -ne '{' + $c + '}') { return $null }
     }
     $up = $Ast
-    while ($up.Parent -is [System.Management.Automation.Language.ParenExpressionAst] -or $up.Parent -is [System.Management.Automation.Language.PipelineAst] -or $up.Parent -is [System.Management.Automation.Language.CommandExpressionAst] -or ($up.Parent -is [System.Management.Automation.Language.BinaryExpressionAst] -and [string]$up.Parent.Operator -eq 'Plus')) { $up = $up.Parent }
+    while ($up.Parent -is [System.Management.Automation.Language.ParenExpressionAst] -or ($up.Parent -is [System.Management.Automation.Language.PipelineAst] -and $up.Parent.PipelineElements.Count -eq 1) -or $up.Parent -is [System.Management.Automation.Language.CommandExpressionAst] -or ($up.Parent -is [System.Management.Automation.Language.BinaryExpressionAst] -and [string]$up.Parent.Operator -eq 'Plus')) { $up = $up.Parent }
     if (Test-FujiSendKeyCall $up.Parent) { return $base }
     if ($up.Parent -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or [string]$up.Parent.Operator -ne 'Equals' -or $up.Parent.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { return $null }
     # $k = ...; then only SendKeys($k)
@@ -198,8 +200,10 @@ function Get-FujiSendKeyPart {
         # powershell "..." is -Command as well
         $m = [regex]::Match($Text, '^\s*"?[^"]*\bpowershell(?:\.exe)?"?\s+(?:-(?:NoProfile|NoLogo|NonInteractive|NoExit|Sta|Mta)\s+|-(?:ExecutionPolicy|WindowStyle)\s+\w+\s+)*"(?<code>(?!\s*-).*)$', [System.Text.RegularExpressions.RegexOptions]'Singleline, IgnoreCase')
         if (-not $m.Success) {
-            # another language: SendKeys "..." with nothing but that text
-            $call = '(?:SendKeys|SendWait)\s*\(?\s*(?<q>""|"|\x27)(?<a>(?:(?!\k<q>).)*)\k<q>\s*(?=[,:;)"]|$)'
+            if ($script:FujiPlaceholder.Replace($Text, ' ') -notmatch $script:FujiSendKeyScript) { return @() }
+            # another language: SendKeys "..." with nothing but that text, up to the end of the statement
+            if ($Text.Contains([string][char]0x27)) { return @($Text) }
+            $call = '(?:SendKeys|SendWait)\s*\(?\s*(?<q>""|")(?<a>[^"]*)\k<q>\s*(?:\)\s*)?(?=[,:;]|"\s*\)?\s*$|$)'
             if ([regex]::Replace($Text, $call, ' ', 'Singleline, IgnoreCase') -match $script:FujiSendKeyName) { return @($Text) }
             return @([regex]::Matches($Text, $call, 'Singleline, IgnoreCase') | ForEach-Object { $_.Groups['a'].Value })
         }
@@ -234,6 +238,13 @@ function Get-FujiSendKeyPart {
         }
         # only the name of the call: the object before it may be made by another
         $rest = $rest.Remove($m.Member.Extent.StartOffset, $m.Member.Extent.Text.Length).Insert($m.Member.Extent.StartOffset, ' ' * $m.Member.Extent.Text.Length)
+    }
+    # a path or a title may hold the name
+    foreach ($t in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
+        $size = $t.Extent.EndOffset - $t.Extent.StartOffset
+        if ($t.Value -match '^\s*(?:SendKeys|SendWait)\s*$' -or $t.Value -match $script:FujiSendKeyScript) { continue }
+        if ($t -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and $t.NestedExpressions.Count -gt 0) { continue }
+        $rest = $rest.Remove($t.Extent.StartOffset, $size).Insert($t.Extent.StartOffset, ' ' * $size)
     }
     if (($rest -replace 'SendKeys\]', '') -match $script:FujiSendKeyName) { return @($whole) }
     return $parts

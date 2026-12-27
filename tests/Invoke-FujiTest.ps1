@@ -1786,6 +1786,17 @@ foreach ($t in @(@(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.S
         @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys ""{{1}}"":close")'), ('a~'), $false),
         @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):k=""{{1}}"":s.SendKeys k:close")'), ('a~'), $false),
         @(('powershell -Command "$s=New-Object -Com WScript.Shell; $s.SendKeys((''{{1}}'' -replace ''[+~\[\]]'',''{$0}''))"'), ('a' + [char]9 + 'b'), $false),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys """"""{{1}}"""""":close")'), ('a~'), $false),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys (""^v"") & ""{{1}}"":close")'), ('a~'), $false),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.SendKeys ""^v"" & ""{{1}}"":close")'), ('a~'), $false),
+        @(('mshta vbscript:Execute("Set s=CreateObject(""WScript.Shell""):s.AppActivate ""{{1}}"":s.SendKeys (""^v""):close")'), ('a (1)'), $true),
+        @(('mshta javascript:s=new(ActiveXObject)(''WScript.Shell'');t=''{{1}}'';s.SendKeys(''^v'');close()'), ('a (1)'), $false),
+        @(('powershell -Command "$s=New-Object -Com WScript.Shell; (''{{1}}'' -replace ''[+~\[\]]'',''{$0}'') | % { $s.SendKeys($_.Trim(''{'')) }"'), ('a~'), $false),
+        @(('explorer "C:\RPA SendKeys\{{1}}"'), ('a[1].xlsx'), $true),
+        @(('notepad "C:\RPA SendKeys memo\{{1}}"'), ('a (1).txt'), $true),
+        @(('powershell -File "C:\RPA SendKeys\run.ps1" "{{1}}"'), ('a[1]'), $true),
+        @(('powershell -Command "Start-Process ''C:\RPA SendKeys memo\{{1}}''"'), ('a~.txt'), $true),
+        @(('powershell -Command "mshta ''vbscript:s.SendKeys(k)'' ''{{1}}''"'), ('a~'), $false),
         @(('notepad "{{1}}"'), ('SendKeys a~'), $true))) {
     $run = New-TestRun -Steps @(, @('RUN', $t[0])) -Rows @(, [string[]]@($t[1], 'z'))
     Assert-Equal 'done' (Invoke-FujiRun -Run $run) ('run: SendKeys goes on ' + $t[0])
