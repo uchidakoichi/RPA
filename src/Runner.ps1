@@ -1136,7 +1136,7 @@ function Invoke-FujiRunCommand {
     if ($handed.Count -gt 0) {
         # a plain value may name what reads the line again
         if ($unsafe.Count -eq 0 -and [string](Get-FujiCommandCode $val) -match $script:FujiCommandReparse) { $reparse = $true; $unsafe.Add((Format-FujiShort (Expand-FujiRunText -Run $Run -Text $plain) 80)) }
-        if ($unsafe.Count -eq 0 -and $made.Outside) {
+        if ($unsafe.Count -eq 0 -and (Test-FujiCommandOutside ([string](Get-FujiCommandCode $val)))) {
             foreach ($name in @($made.Names.Keys)) { [void](Expand-FujiRunText -Run $Run -Text $made.Names[$name] -Unsafe $unsafe -UnsafePattern $script:FujiCommandUnsafe) }
             if ($unsafe.Count -gt 0) { $unsafePattern = $script:FujiCommandUnsafe }
         }

@@ -1635,7 +1635,7 @@ foreach ($m in [regex]::Matches((Read-FujiUtf8File -Path (Join-Path $psRoot 'fuj
     $seen++
     Assert-Equal '' (Get-FujiCommandArgumentError $text) ('run: template step hands its values over: ' + $text)
     if ($text -match 'powershell') { Assert-True ($text -notmatch '\{\{(?!ARG:)') ('run: PowerShell of a template takes {{ARG:...}}: ' + $text) }
-    Assert-True (-not (ConvertTo-FujiCommandArgument $text).Outside) ('run: template step takes any name: ' + $text)
+    Assert-True (-not ($text -match '\{\{ARG:' -and (Test-FujiCommandOutside ([string](Get-FujiCommandCode $text))))) ('run: template step takes any name: ' + $text)
     $text = (ConvertTo-FujiCommandArgument $text).Plain
     $text = [regex]::Replace([regex]::Replace($text, '(?<=(?<!\])["\x27])\{\{[^{}]+\}\}(?=["\x27\\])', '{{$$w}}'), '\{\{(?!\$w\})[^{}]+\}\}', '{{$$n}}')
     Assert-True (-not (Test-FujiCommandEscape -Run $run -Text $text -Value (Expand-FujiRunText -Run $run -Text $text))) ('run: template step starts: ' + $text)
@@ -1703,6 +1703,23 @@ foreach ($t in @(@('& C:\tools\run {{ARG:1}}', 'a&calc', $false), @('run {{ARG:1
 $run = New-TestRun -Steps @(, @('RUN', 'forfiles /p "{{1}}" /c "cmd /c move @path 0x22{{2}}{{3}}0x22"')) -Rows @(, [string[]]@('C:\1920x1080', 'a0', 'x26calc', 'z'))
 [void](Invoke-FujiRun -Run $run)
 Assert-Equal '' (Get-FakeCall 'START') 'run: forfiles, two values make a code'
+foreach ($t in @(@('$x=New-Object -ComObject Excel.Application; $b=$x.Workbooks.Open({{ARG:1}},0,$true); $b.Worksheets.Item({{2}}).PrintOut(); $x.Quit()', '1', $true),
+        @('$n={{2}}; $m=[int]{{2}}; Get-Item {{ARG:1}}', '1', $true),
+        @('$n={{2}} {{ARG:1}}', 'tool', $false),
+        @('$s=(New-Object -ComObject WScript.Shell).CreateShortcut({{ARG:1}}); $s.TargetPath={{ARG:1}}; $s.Save()', '1', $true),
+        @('Get-ChildItem {{ARG:1}} | ? { $_.Length -gt 0 } | % { Copy-Item $_.FullName C:\out }', '1', $true),
+        @('(New-Object -Com WScript.Shell).''Run''(''C:\tools\run '' + {{ARG:1}})', '1', $false),
+        @('$r=''Run''; (New-Object -Com WScript.Shell).$r(''C:\tools\run '' + {{ARG:1}})', '1', $false),
+        @('$s=New-Object -Com Schedule.Service; $s.Connect({{ARG:1}})', '1', $false),
+        @('$p=''Schedule.Service''; $s=New-Object -Com:$p; $s.Connect({{ARG:1}})', '1', $false),
+        @('Get-Item "''"; run {{ARG:1}}; "''"', '1', $false),
+        @('Get-Item ""; run {{ARG:1}}', '1', $false),
+        @('Get-Item \"C:\out\{{2}}\"; Get-Item {{ARG:1}}', '1', $true),
+        @('$h=@{ComObject=''Schedule.Service''}; $s=New-Object @h; $s.Connect({{ARG:1}})', '1', $false))) {
+    $run = New-TestRun -Steps @(, @('RUN', ('powershell -Command "' + $t[0] + '"'))) -Rows @(, [string[]]@('C:\in\A&B', $t[1], 'z'))
+    [void](Invoke-FujiRun -Run $run)
+    Assert-Equal $t[2] ((Get-FakeCall 'START') -ne '') ('run arg: the line with its values ' + $t[0])
+}
 $run = New-TestRun -Steps @(, @('RUN', 'forfiles -p C:\in -c "cmd /c move @path 0x22{{1}}0x22"')) -Rows @(, [string[]]@('a0x26calc', 'z'))
 [void](Invoke-FujiRun -Run $run)
 Assert-Equal '' (Get-FakeCall 'START') 'run: forfiles with -c'
