@@ -6,7 +6,7 @@ rem check its SHA-256 and extract the app files into this folder (overwriting th
 rem The ZIP holds only the app files: macros, settings, logs and records are left as they are.
 rem build_docs.js turns "msg" lines into ASCII-only PowerShell calls: cmd misreads
 rem a .bat that has both LF-only line endings and non-ASCII text.
-set "EXPECTED=ce430e65c1eb41a6de1dd7f0c42d96c0327755f045e643ea64271ddc7cd25f0d"
+set "EXPECTED=f05a457f614deee95f3a69ccaaf86390c3a5ce0fa6031ebd9e7e2095125ad533"
 set "HERE=%~dp0"
 set "SRC=%~1"
 if not defined SRC if exist "%HERE%fujikyun.b64.txt" set "SRC=%HERE%fujikyun.b64.txt"

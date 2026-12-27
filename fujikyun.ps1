@@ -5250,24 +5250,28 @@ $script:FujiCommandClimb = New-Object -TypeName System.Text.RegularExpressions.R
 $script:FujiCommandWrap = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList @('^(?=.*\b(?:cmd|powershell|pwsh)\b)(?:.*\s)?(?:/[ck]|-c(?:ommand)?|(?:\S*\\)?(?:powershell|pwsh)(?:\.exe)?)\s*$', ([System.Text.RegularExpressions.RegexOptions]::CultureInvariant -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
 # ... unless it quotes the program only: "C:\my tools\{{1}}.bat", "C:\tool.bat" {{1}} (but not "C:\tool.bat {{1}}")
 $script:FujiCommandProgram = '^(?:[^"\s]+"|(?:[A-Za-z]:|\\)(?![^"{]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\{\{|(?:[A-Za-z]:|\\|\{\{)(?![^"]*\.(?:bat|cmd|exe|com|ps1|vbs|js|wsf|py|jar|lnk)\s)[^"]*\.[A-Za-z0-9]{1,5}")'
+# PowerShell: within the texts it puts together to one path (Join-Path 'C:\RPA' '{{1}}'), after the first one
+$script:FujiCommandJoin = '(?:\bJoin-Path\s|::(?:Combine|Join)\s*\()[^;|)]*[^\s;|)(\x27"]'
+# The checks below only add to Test-FujiCommandEscape; they never let through what it stops.
 # PowerShell that puts a path together: how is not followed (brackets, variables), only that it does.
 # (-join ',' and '/p ' + ... make no path)
-$script:FujiCommandJoin = '\bJoin-Path\b|::Combine\b|(?:-join|::Join\s*\()\s*(?:\\?["\x27](?:[\\/]|\\?["\x27])|[$(\[])|["\x27]\s*-f\b|-replace\b|\.Replace\s*\(|(?:[\\/]\\?["\x27]|[\w})\]])[\s)]*\+'
+$script:FujiCommandJoined = '\bJoin-Path\b|::(?:Combine|Concat)\b|(?:-join|::Join\s*\()\s*(?:\\?["\x27](?:[\\/]|\\?["\x27])|[$(\[])|["\x27]\s*-f\b|-replace\b|\.Replace\s*\(|(?:[\\/]\\?["\x27]|[\w.:})][\\/][^\s"\x27]*\\?["\x27]|[\w})\]])[\s)]*\+'
 # The first argument written in a statement: Join-Path '{{1}}' 'b', Copy-Item '{{1}}' ..., (Get-Item (Join-Path '{{1}}' ...
-$script:FujiCommandFirst = '^[\s"]*(?:\$\w+\s*=\s*)?[\s(]*(?:[A-Za-z]+-[A-Za-z]+|\[[\w.]+\]::\w+)(?:[\s(]+|[A-Za-z]+-[A-Za-z]+|\[[\w.]+\]::\w+|-(?:Literal)?Path[\s:]+)*\\?["\x27]?$'
-# Commands that work on files; the ones of cmd also with an option right after them (del/q) where a command begins
-$script:FujiFileCommand = '(?:^|[\s"&|(;])(?:(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace|rm|ri|cp|cpi|mv|mi|rni|sc|ac|clc|gc|cat)(?:\.exe)?|(?:Remove|Copy|Move|Rename|Clear|Set|Get)-Item|(?:Set|Add|Clear|Get)-Content|Out-File)\s'
-$script:FujiFileCommandOption = '(?:^|[&|(@"]\s*|/[ck]\s*"?|\b(?:do|else)\s+@?|\bif\s+(?:/i\s+)?(?:not\s+)?(?:exist\s+(?:"[^"]*"|\S+)|errorlevel\s+\d+|\S+\s*==\s*\S+)\s+)(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace)(?:\.exe)?[/,;=]'
+$script:FujiCommandFirst = '^[\s"]*(?:\$\w+\s*=\s*)?[\s(]*(?:[A-Za-z]+-[A-Za-z]+|\[[\w.]+\]::\w+)(?>[\s(]+|[A-Za-z]+-[A-Za-z]+|\[[\w.]+\]::\w+|-(?:Literal)?Path[\s:]+)*\\?["\x27]?$'
+# powershell -NoProfile -ExecutionPolicy Bypass -Command "
+$script:FujiCommandLauncher = '^\s*"?(?:[^"\s]*\\)?(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-(?!c)\w+(?:\s+(?![A-Za-z]+-[A-Za-z])[^\s"$(\[-][^\s"]*)?)*\s+(?:-c[a-z]*\s+)?"?'
+# Built-in commands of cmd that work on files, where a command begins; an option may follow without a space (del/q)
+$script:FujiFileCommand = '(?:^|[&|(@]\s*|/[ck]\s*"?|\b(?:do|else)\s+@?|\bif\s+(?:/i\s+)?(?:not\s+)?(?:exist\s+(?:"[^"]*"|\S+)|errorlevel\s+\d+|\S+\s*==\s*\S+)\s+)(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace)(?:\.exe)?[\s/,;=](?:"[^"]*"|[^&|"])*(?:"[^"]*)?$'
+$script:FujiFileCmdlet = '(?:^|[\s"&|(;])(?:(?:Remove|Copy|Move|Rename|Clear)-Item|del|erase|rd|rmdir|rm|ri|copy|cp|cpi|move|mv|mi|ren|rni)(?:[\s")]|$)'
 # RUN of PowerShell that puts a path together: whether a value may lead out of the folder, or take more files
 function Test-FujiCommandJoinEscape {
     param([hashtable]$Run, [string]$Text)
-    if ($Text -notmatch $script:FujiCommandJoin) { return $false }
+    if ($Text -notmatch $script:FujiCommandJoined) { return $false }
     $root = '^\s*(?:[\\/]|[A-Za-z]:)'
     foreach ($m in $script:FujiPlaceholder.Matches($Text)) {
         $inserted = Expand-FujiRunText -Run $Run -Text $m.Value
         $after = $Text.Substring($m.Index + $m.Length)
-        $statement = [regex]::Match($Text.Substring(0, $m.Index), '(?:-c(?:ommand)?\s+"?)?((?:[^;|{}]|\{\{[^{}]*\}\}|\$\{[^{}]*\})*)$')
-        $before = $statement.Groups[1].Value -replace '^.*?\s-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?\s+(?=")', ''
+        $before = [regex]::Match(($Text.Substring(0, $m.Index) -replace $script:FujiCommandLauncher, ''), '(?:[^;|{}]|\{\{[^{}]*\}\}|\$\{[^{}]*\})*$').Value
         # a whole path as the first argument, or only the name taken from a path
         if ($before -match $script:FujiCommandFirst -and $after -match '^(?:\\?["\x27]|[\s,)]|$)') { continue }
         if ($before -match '::GetFileName(?:WithoutExtension)?\s*\(\s*\\?["\x27]$' -or ($before -match '\bSplit-Path\s+(?:-Path\s+)?\\?["\x27]$' -and $after -match '^\\?["\x27]\s+-Leaf\b')) { continue }
@@ -5275,13 +5279,19 @@ function Test-FujiCommandJoinEscape {
         if ($inserted -match '(?:^|[\\/])\s*\.\.?\s*(?:[\\/]|$)') { return $true }
         $rest = [regex]::Match($after, '^[^\x27"\s,)]*').Value
         if ($inserted.Trim() -eq '' -and $rest -match '^[\\/]\.\.(?:[\\/]|$)') { return $true }
-        # Combine drops the parts before a full path
-        if ($before -match '::Combine\b') {
-            $said = [regex]::Match($before, '[^\x27"\s,(]*$').Value
-            if (($said + $inserted + $rest) -match $root -and $said -notmatch $root) { return $true }
-            if ($said -match ($root + '$') -and $inserted -match '^\s*[\\/]') { return $true }
+        # Combine drops the parts before a full path: a later part, within its brackets
+        $at = $before.LastIndexOf('::Combine', [StringComparison]::OrdinalIgnoreCase)
+        if ($at -ge 0) {
+            $inside = $before.Substring($at) -replace '\x27[^\x27]*\x27|"[^"]*"', ''
+            if ($inside.Contains(',') -and $inside.Split('(').Count -gt $inside.Split(')').Count) {
+                $said = [regex]::Match($before, '[^\x27"\s,(]*$').Value
+                if (($said + $inserted + $rest) -match $root -and $said -notmatch $root) { return $true }
+                if ($said -match ($root + '$') -and $inserted -match '^\s*[\\/]') { return $true }
+            }
         }
-        if ($inserted -match '[*?]' -and $inserted -notmatch $root -and $before -match '(?:^|[\s"&(])(?:(?:Remove|Copy|Move|Rename|Clear)-Item|del|erase|rd|rmdir|rm|ri|copy|cp|cpi|move|mv|mi|ren|rni)\s') {
+        # files the step does not ask for; the result may be used later in the line ($p = Join-Path ...; Remove-Item $p)
+        if ($inserted -match '[*?]' -and $inserted -notmatch '^\s*(?:[A-Za-z]:|\\\\)' -and $Text -match $script:FujiFileCmdlet -and
+            ($before + $m.Value + [regex]::Match($after, '^[^;|]*').Value) -match $script:FujiCommandJoined -and $before -notmatch '\bWrite-[A-Za-z]+\b|-(?:Filter|Include|Exclude)[\s:]+\\?["\x27]?$') {
             $name = [regex]::Match($before, '[^\\/\x27"\s,(]*$').Value + [regex]::Match($rest, '^[^\\/]*').Value
             if ($name -notmatch '[*?]') { return $true }
         }
@@ -5298,6 +5308,7 @@ function Test-FujiCommandEscape {
         if (Test-FujiCommandJoinEscape -Run $Run -Text $Text) { return $true }
         $other = '[\s,;=+]["\x27]?([\\/]|[A-Za-z]:|\.\.(?=[\\/\s"\x27,;=]|$))'
     }
+    $cmd = $Value -match '\bcmd\b|%comspec%|^(?:xcopy|robocopy|attrib|replace)(?:\.exe)?/'
     $said = New-Object -TypeName System.Text.StringBuilder
     $argument = ''     # this argument up to here
     $written = ''      # the same as the step writes it, with x for a value
@@ -5312,15 +5323,15 @@ function Test-FujiCommandEscape {
             if ($quote -ne '') {
                 if ($one -eq $quote) { $quote = '' } else { $argument += $one; $written += $one }
             } elseif ($quotes.Contains($one)) {
-                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and ($Text.Substring($i + 1) -notmatch $script:FujiCommandProgram -or ($power -and $Text.Substring($i + 1) -match '^(?![A-Za-z]:|\\|\{\{)[^"\s]*[\w\])]\('))) { $argument = ''; $written = '' }
+                if ($one -eq '"' -and $script:FujiCommandWrap.IsMatch($Text.Substring(0, $i)) -and $Text.Substring($i + 1) -notmatch $script:FujiCommandProgram) { $argument = ''; $written = '' }
                 else {
                     # .Open('{{1}}') of PowerShell: the quoted text is an argument of its own
-                    if ($power -and $i -gt 0 -and '(,=;'.Contains([string]$Text[$i - 1])) { $argument = ''; $written = '' }
+                    # (not the rest of a path: Join-Path, 'C:\RPA\','{{1}}')
+                    if ($power -and $i -gt 0 -and '(,=;'.Contains([string]$Text[$i - 1]) -and $argument -notmatch '[\\/],$' -and $Text.Substring(0, $i) -notmatch ($script:FujiCommandJoin + '[^;|)]*$')) { $argument = ''; $written = '' }
                     $quote = $one
                 }
             } elseif ([char]::IsWhiteSpace($Text[$i])) {
-                $argument = ''
-                $written = ''
+                if (-not $power -or -not ($Text.Substring(0, $i) -match ('\+\s*$|' + $script:FujiCommandJoin + '[^;|)]*$') -or $Text.Substring($i) -match '^\s*\+')) { $argument = ''; $written = '' }
             }
             else { $argument += $one; $written += $one }
         }
@@ -5330,10 +5341,11 @@ function Test-FujiCommandEscape {
         if ($argument -eq '' -or $written -match '^[/-][^\\/]*[=,;(:]$|^[^\\/:]{2,}[:=]$|^[^\\]*(?:(?:https?|ftp)://|mailto:)') { [void]$said.Append($inserted) }
         else {
             [void]$said.Append('x')
+            # [IO.Path]::Combine drops the parts before a full path
+            if ($Text.Substring(0, $m.Index) -match '::Combine\s*\([^;|)]*[^\s;|)(\x27"][^;|)]*$' -and $inserted -match '^\s*(?:[\\/]|[A-Za-z]:)') { return $true }
             # a word without a "\" is a file name for a command that works on files, else it may be a sentence
-            $command = [regex]::Match($Text.Substring(0, $m.Index), '[^&|;]*$').Value
-            $files = $command -match $script:FujiFileCommand -or ($Value -match '\bcmd\b|%comspec%' -and $Text.Substring(0, $m.Index) -match ($script:FujiFileCommandOption + '[^&|]*$')) -or $Text -match '^(?:xcopy|robocopy|attrib|replace)(?:\.exe)?/'
-            if ($argument -match '\\|^[A-Za-z]:' -or ($files -and ($written -notmatch '\s' -or $quote -ne ''))) {
+            if ($argument -match '\\|^[A-Za-z]:' -or ($written -notmatch '\s' -and $Text.Substring(0, $m.Index) -match '(?:^|[\s"&|(;])(?:(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|type|attrib|replace|rm|ri|cp|cpi|mv|mi|rni|sc|ac|clc|gc|cat)(?:\.exe)?|(?:Remove|Copy|Move|Rename|Clear|Set|Get)-Item|(?:Set|Add|Clear|Get)-Content|Out-File)\s') -or
+                ($cmd -and ($written -notmatch '\s' -or $quote -ne '') -and $Text.Substring(0, $m.Index) -match $script:FujiFileCommand)) {
                 # the root of the drive, or a server, where the step writes only "C:" or "\"
                 if ($argument -match '^(?:[A-Za-z]:|\\)$' -and $inserted -match '^\s*[\\/]') { return $true }
                 # (also 'C:\RPA\'+'{{1}}', where the ".." follows a quote)
@@ -6139,7 +6151,7 @@ function Test-FujiInsertedMark {
 # it changes neither what the formula calls nor how it is calculated.
 # "={{$x}}" writes the formula the macro has put into the variable.
 $script:FujiFormulaNumber = '^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?$'
-$script:FujiFormulaName = '^(?:[\p{L}_][\p{L}\p{N}_.]*!)?[\p{L}_$][\p{L}\p{N}_.$]*(?::[\p{L}\p{N}_.$]+)?$'
+$script:FujiFormulaName = '^(?:(?:[\p{L}_][\p{L}\p{N}_.]*|\x27(?:[^\x27\[\]\\/:*?\r\n]|\x27\x27)+\x27)!)?(?:[\p{L}_$][\p{L}\p{N}_.$]*(?::[\p{L}\p{N}_.$]+)?|\$?[0-9]+:\$?[0-9]+)$'
 function Get-FujiFormula {
     param([hashtable]$Run, [string]$Text)
     $unsafe = New-Object -TypeName 'System.Collections.Generic.List[string]'
