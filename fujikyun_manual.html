@@ -355,7 +355,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 48px; padding-top: 12
 <h2 id="8-キーの書き方sendkeys">8. キーの書き方（SendKeys）</h2>
 <p>KEY コマンドや、WAIT_FOR・WINDOW_CHECK の「押すキー」は、Windows の SendKeys の書き方です。</p>
 <div class="table-wrap"><table><thead><tr><th>書き方</th><th>キー</th><th>書き方</th><th>キー</th></tr></thead><tbody><tr><td><code>{TAB}</code></td><td>Tab</td><td><code>+{TAB}</code></td><td>Shift+Tab</td></tr><tr><td><code>{ENTER}</code></td><td>Enter</td><td><code>{ESC}</code></td><td>Esc</td></tr><tr><td><code>{SPACE}</code></td><td>スペース</td><td><code>{BS}</code></td><td>BackSpace</td></tr><tr><td><code>{DELETE}</code></td><td>Delete</td><td><code>{UP}</code> <code>{DOWN}</code> <code>{LEFT}</code> <code>{RIGHT}</code></td><td>矢印</td></tr><tr><td><code>{HOME}</code> <code>{END}</code></td><td>Home / End</td><td><code>{PGUP}</code> <code>{PGDN}</code></td><td>PageUp / PageDown</td></tr><tr><td><code>{F1}</code>〜<code>{F12}</code></td><td>ファンクションキー</td><td><code>{TAB 3}</code></td><td>Tab を3回（回数指定）</td></tr><tr><td><code>^a</code></td><td>Ctrl+A</td><td><code>^{HOME}</code></td><td>Ctrl+Home</td></tr><tr><td><code>%{F4}</code></td><td>Alt+F4</td><td><code>%y</code></td><td>Alt+Y（「はい(Y)」ボタンなど）</td></tr></tbody></table></div>
-<ul><li>記号の意味: <code>^</code> = Ctrl、<code>+</code> = Shift、<code>%</code> = Alt</li><li><code>+</code> <code>^</code> <code>%</code> <code>~</code> <code>(</code> <code>)</code> <code>{</code> <code>}</code> <code>[</code> <code>]</code> を文字として送るときは <code>{+}</code> のように <code>{ }</code> で囲みます。</li><li>文字を入力したいときは KEY ではなく <strong>TEXT</strong> を使ってください（日本語入力の影響を受けません）。</li></ul>
+<ul><li>記号の意味: <code>^</code> = Ctrl、<code>+</code> = Shift、<code>%</code> = Alt</li><li><code>+</code> <code>^</code> <code>%</code> <code>~</code> <code>(</code> <code>)</code> <code>{</code> <code>}</code> <code>[</code> <code>]</code> を文字として送るときは <code>{+}</code> のように <code>{ }</code> で囲みます。</li><li>文字を入力したいときは KEY ではなく <strong>TEXT</strong> を使ってください（日本語入力の影響を受けません）。</li><li>RUN の中で <code>SendKeys('{{1}}')</code> のように書いたときは、差し込んだ値に上の記号が入っていると、その行を実行せずにエラー行として記録します。<code>$k</code> のような変数を渡すときは、その行のすべての差し込みを調べます。</li></ul>
 <hr>
 <h2 id="9-ウィンドウ名の合わせ方">9. ウィンドウ名の合わせ方</h2>
 <p>対象ウィンドウ・SWITCH・WAIT_FOR・WINDOW_CHECK・条件「というウィンドウがある」のタイトルは、ウィンドウのタイトルバーの文字を次の順で探します。</p>
@@ -6158,6 +6158,11 @@ footer { color: var(--muted); font-size: 13px; margin-top: 48px; padding-top: 12
 <h1 id="更新履歴">更新履歴</h1>
 <p>使っている版は、タイトルバーの「（バージョン …）」か、<strong>［🩺 環境チェック］</strong> の「ふじキュンのバージョン」で確かめられます。数字はその版を出した日付（年.月.日）です。</p>
 <p>新しい版にするときは、<code>fujikyun.ps1</code> と <code>fujikyun_ja.json</code> などの JSON を、いっしょに置き換えてください。マクロ（<code>fujikyun_macros.json</code>）と予定・設定（<code>fujikyun_settings.json</code>）はそのまま使えます。</p>
+<hr>
+<h2 id="202612275">2026.12.27.5</h2>
+<p><strong>直したこと</strong></p>
+<ul><li>「アプリ起動」: <code>SendKeys</code> を使う PowerShell などの行で、差し込んだ値に <code>~</code>（Enter）<code>+</code>（Shift）<code>[</code> <code>]</code> などキー操作になる文字が入っているときも、その行を実行しないようにしました。同じ行の窓の名前など、<code>SendKeys</code> に渡さない値は止めません。文字として入力するときは「文字入力」（TEXT）を使ってください。</li></ul>
+<p><code>fujikyun_ja.json</code> も新しくなっています。いっしょに置き換えてください。</p>
 <hr>
 <h2 id="202612274">2026.12.27.4</h2>
 <p><strong>新しくなったこと</strong></p>
